@@ -1,0 +1,7 @@
+1796445184.861 1 autoplay
+1796445237.947 2 color energy
+1796445292.161 3 color gradual
+1796445342.067 3b color gradual velocidad 50%
+1796445397.242 4 red marquee
+1796445459.910 5 cyan marquee
+1796445532.201 6 color water

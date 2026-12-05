@@ -1,0 +1,14 @@
+# Pila de la tarea principal (Rust std necesita margen)
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=16384
+CONFIG_PTHREAD_TASK_STACK_SIZE_DEFAULT=8192
+# Flash y particiones (4 MB, dos slots OTA)
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+# La tabla de particiones (partitions.csv) la escribe espflash al flashear (--partition-table),
+# por eso no se configura aqui: ESP-IDF la buscaria en su carpeta de build temporal.
+# OTA con rollback
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+# HTTP server
+CONFIG_HTTPD_MAX_REQ_HDR_LEN=1024
+CONFIG_HTTPD_MAX_URI_LEN=512
+# Wi-Fi en nucleo 0 (por defecto) y log
+CONFIG_LOG_DEFAULT_LEVEL_INFO=y

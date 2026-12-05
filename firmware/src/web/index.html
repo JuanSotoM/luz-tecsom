@@ -1,0 +1,435 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Luz</title>
+<style>
+:root{--g:#111418;--c:#1b2027;--i:#252b34;--b:#323a46;--t:#e8ecf1;--m:#9aa5b4;--a:#ffb13b;--o:#3ecf7a;--e:#ff5d5d;--l:1px solid #323a46;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--g);color:var(--t);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-tap-highlight-color:transparent}
+main{max-width:560px;margin:0 auto;padding:0 16px 64px}
+header{position:sticky;top:0;z-index:5;background:var(--g);display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px;max-width:560px;margin:0 auto}
+h1{font-size:24px;margin:0}
+h2{font-size:17px;margin:0 0 12px}
+h3{font-size:15px;margin:0 0 10px;color:var(--m);font-weight:600}
+section{background:var(--c);border:var(--l);border-radius:16px;padding:16px;margin:0 0 14px}
+input,select,button{font:inherit;color:var(--t)}
+button{min-height:44px;padding:10px 16px;border:var(--l);border-radius:10px;background:var(--i);cursor:pointer;font-weight:600}
+button.pri{background:var(--a);border-color:var(--a);color:#1a1200}
+button:disabled{opacity:.5;cursor:default}
+header nav{display:flex;gap:8px}
+header button,header a{min-height:38px;padding:6px 14px;font-size:14px}
+a.bt{display:inline-flex;align-items:center;border:var(--l);border-radius:10px;background:var(--i);color:var(--t);font-weight:600;text-decoration:none}
+input:focus-visible,button:focus-visible,a:focus-visible{outline:2px solid var(--a);outline-offset:2px}
+.sws{display:flex;gap:10px;margin:0 0 14px}
+.sws label{flex:1;display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--c);border:var(--l);border-radius:16px;padding:12px 14px;font-weight:600;cursor:pointer;min-width:0}
+.sw{-webkit-appearance:none;appearance:none;position:relative;flex:none;width:52px;height:32px;margin:0;border-radius:16px;background:var(--i);border:var(--l);cursor:pointer;transition:.2s}
+.sw:after{content:"";position:absolute;top:2px;left:2px;width:26px;height:26px;border-radius:50%;background:var(--m);transition:.2s}
+.sw:checked{background:var(--o);border-color:var(--o)}
+.sw:checked:after{transform:translateX(20px);background:#fff}
+canvas{display:block;width:100%;max-width:300px;aspect-ratio:1;margin:0 auto;touch-action:none;cursor:crosshair}
+.sep canvas{max-width:240px}
+.int{display:flex;align-items:center;justify-content:space-between;margin:14px 0 8px;font-size:14px;color:var(--m)}
+.int b{display:flex;align-items:center;gap:8px;color:var(--t);font-variant-numeric:tabular-nums}
+.int i{width:18px;height:18px;border-radius:50%;border:var(--l)}
+input[type=range]{width:100%;height:30px;margin:0;border-radius:15px;border:var(--l);background:linear-gradient(90deg,#000,#fff);-webkit-appearance:none;appearance:none;cursor:pointer}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:30px;height:30px;border-radius:50%;background:#fff;border:3px solid var(--g);box-shadow:0 1px 4px #000a}
+input[type=range]::-moz-range-thumb{width:24px;height:24px;border-radius:50%;background:#fff;border:3px solid var(--g)}
+input[type=range]::-moz-range-track{background:transparent}
+.seg{display:flex;background:var(--c);border:var(--l);border-radius:12px;padding:4px;gap:4px;margin:0 0 14px}
+.seg button{flex:1;min-height:40px;border:0;background:transparent;color:var(--m)}
+.seg button[aria-selected=true]{background:var(--i);color:var(--t);box-shadow:0 1px 3px #0006}
+.ofi{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.ofi button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;min-height:190px;padding:18px 10px;border:2px solid var(--b);border-radius:18px;background:var(--c);font-size:18px}
+.ofi button i{width:72px;height:72px;border-radius:50%;border:var(--l)}
+.ofi button.act{border-color:var(--a);background:#2a2416;box-shadow:0 0 0 3px #ffb13b33}
+.ofi button.act:after{content:"Activo";font-size:12px;color:var(--a);margin-top:-8px}
+#ofiEst{text-align:center;color:var(--m);margin:14px 0 0;min-height:1.45em}
+.anis{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.anis button{display:flex;flex-direction:column;align-items:stretch;gap:8px;padding:10px;border:2px solid var(--b);border-radius:14px;text-align:left;font-size:15px;min-width:0}
+.anis i{display:block;height:34px;border-radius:8px;border:var(--l);background-size:150px 100%}
+.anis button.act{border-color:var(--a);background:#2a2416;box-shadow:0 0 0 3px #ffb13b33}
+.anis button.act i{animation:mv 2.5s linear infinite}
+@keyframes mv{to{background-position:150px 0}}
+@media (prefers-reduced-motion:reduce){.anis button.act i{animation:none}}
+input.vel{background:linear-gradient(90deg,var(--i),var(--a))}
+.top{display:flex;align-items:center;gap:12px;margin:0 0 14px}
+.top h2{margin:0}
+dl{display:grid;grid-template-columns:auto 1fr;gap:8px 16px;margin:0;font-size:15px}
+dt{color:var(--m)}
+dd{margin:0;word-break:break-word;font-variant-numeric:tabular-nums}
+label.c{display:block;font-size:14px;color:var(--m);margin:12px 0 6px}
+input[type=text],input[type=password]{width:100%;min-height:46px;padding:10px 12px;background:var(--i);border:var(--l);border-radius:10px}
+.btns{display:flex;gap:10px;margin-top:14px}
+.btns button{flex:1}
+.nota{font-size:13px;color:var(--m);margin:8px 0 0}
+#redes{display:flex;flex-direction:column;gap:6px;margin:8px 0}
+#redes button{text-align:left;font-weight:500}
+#ota{position:fixed;inset:0;background:#000b;display:flex;align-items:center;justify-content:center;padding:16px;z-index:30}
+#ota>div{background:var(--c);border:var(--l);border-radius:16px;padding:20px;width:100%;max-width:380px}
+.barra{height:12px;background:var(--i);border:var(--l);border-radius:6px;overflow:hidden;margin-top:12px}
+.barra i{display:block;height:100%;width:0;background:var(--a);transition:width .2s}
+#toast{position:fixed;left:50%;bottom:20px;transform:translate(-50%,calc(100% + 40px));max-width:calc(100% - 32px);background:#2b313b;border-left:4px solid var(--e);border-radius:10px;padding:12px 16px;box-shadow:0 6px 24px #0008;transition:transform .25s;z-index:40}
+#toast.ok{border-left-color:var(--o)}
+#toast.ver{transform:translate(-50%,0)}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header><h1>Luz</h1><nav><a href="#settings" class="bt" id="aSet">Settings</a><button type="button" id="bOta">Subir firmware</button></nav></header>
+<input type="file" id="bin" accept=".bin,application/octet-stream" hidden>
+<main id="vPrin">
+<div class="seg" role="tablist" aria-label="Modo"><button type="button" role="tab" id="mTrab" data-m="trabajo">Trabajo</button><button type="button" role="tab" id="mLibre" data-m="libre">Libre</button></div>
+<div class="sws">
+ <label id="lJuntas">Luces juntas<input type="checkbox" class="sw" id="juntas"></label>
+ <label>Encendido<input type="checkbox" class="sw" id="enc"></label>
+</div>
+<div id="vLibre">
+<section id="bJuntas"></section>
+<div id="bSep" class="sep"><section id="b0"></section><section id="b1"></section></div>
+<section>
+ <h2>Animaciones</h2>
+ <div class="anis" id="anis"></div>
+ <div class="int"><span>Velocidad</span><b><span id="velV">50</span></b></div>
+ <input type="range" class="vel" id="vel" min="0" max="100" value="50" aria-label="Velocidad">
+</section>
+</div>
+<div id="vTrab">
+<div class="ofi">
+ <button type="button" id="oLibre" data-e="libre"><i style="background:#fff"></i>Libre</button>
+ <button type="button" id="oJunta" data-e="en_junta"><i style="background:#f22"></i>En junta</button>
+</div>
+<p id="ofiEst"></p>
+</div>
+</main>
+
+<main id="vSet" hidden>
+<div class="top"><button type="button" id="bVolver">← Volver</button><h2>Settings</h2></div>
+<section>
+ <h2>Wi-Fi</h2>
+ <p class="nota" id="wifiEst" style="margin-top:0">Consultando…</p>
+ <div class="btns"><button type="button" id="bRedes">Buscar redes</button></div>
+ <div id="redes"></div>
+ <form id="fWifi">
+  <label class="c" for="ssid">Nombre de la red (SSID)</label>
+  <input type="text" id="ssid" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="32" required>
+  <label class="c" for="wclave">Clave</label>
+  <input type="password" id="wclave" autocomplete="off" maxlength="64">
+  <div class="btns"><button class="pri">Guardar y conectar</button></div>
+  <p class="nota">El equipo se reconectará. En la nueva red lo encuentras en <b>http://luz.local</b>.</p>
+ </form>
+</section>
+<section>
+ <h2>Información</h2>
+ <dl id="info"><dt>Estado</dt><dd>Consultando…</dd></dl>
+</section>
+</main>
+
+<div id="ota" hidden role="dialog" aria-modal="true" aria-labelledby="otaT"><div>
+ <h2 id="otaT">Subir firmware</h2>
+ <p class="nota" id="otaArch" style="margin:0;word-break:break-all"></p>
+ <div class="barra"><i id="barra"></i></div>
+ <p id="otaMsg" style="margin:12px 0 0"></p>
+ <div class="btns"><button type="button" id="otaX">Cerrar</button></div>
+</div></div>
+
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script>
+const KEY="__API_KEY__";
+const $=s=>document.querySelector(s),T=(s,t)=>$(s).textContent=t;
+let gen=0,ultimo=0,arrastrando=false,consultando=false,enOta=false,toqueEnc=0,enSet=false;
+let tT;
+function toast(m,ok){const t=$("#toast");t.textContent=m;t.className=ok?"ok ver":"ver";clearTimeout(tT);tT=setTimeout(()=>t.classList.remove("ver"),ok?2500:4500)}
+async function fetchT(url,opt={},ms=5000){
+ const ac=new AbortController(),t=setTimeout(()=>ac.abort(),ms);
+ try{return await fetch(url,Object.assign({cache:"no-store",signal:ac.signal},opt))}finally{clearTimeout(t)}
+}
+async function getJ(url,ms){const r=await fetchT(url,{},ms);if(!r.ok)throw new Error("Error "+r.status);return r.json()}
+async function msgError(r){
+ let t="";try{t=await r.text();const j=JSON.parse(t);t=j.error||t}catch(e){}
+ return r.status===401?"La API key fue rechazada (401)":r.status===413?"Datos demasiado grandes":"Error "+r.status+(t?": "+t:"");
+}
+async function post(url,body){
+ gen++;let r;
+ try{r=await fetchT(url,{method:"POST",headers:{"Content-Type":"application/json","X-API-Key":KEY},body:JSON.stringify(body)},8000)}
+ catch(e){throw new Error("Sin conexión con el equipo")}
+ finally{gen++}
+ if(!r.ok)throw new Error(await msgError(r));
+ return r.json().catch(()=>null);
+}
+function guardar(k,v){try{localStorage.setItem(k,v)}catch(e){}}
+function leer(k){try{return localStorage.getItem(k)}catch(e){return null}}
+
+/* ---- Color ---- */
+// Tono h (0-360) y saturación s (0-1) con V=1 → [r,g,b] en 0-1
+function hsv(h,s){const f=n=>{const k=(n+h/60)%6;return 1-s*Math.max(0,Math.min(k,4-k,1))};return[f(5),f(3),f(1)]}
+const rgbDe=c=>hsv(c.h,c.s).map(x=>Math.round(x*c.v*255));
+const css=a=>"rgb("+a.join(",")+")";
+function desdeRgb(c,rgb){
+ const[r,g,b]=(rgb||[0,0,0]).map(x=>Math.max(0,Math.min(255,+x||0))),mx=Math.max(r,g,b),mn=Math.min(r,g,b),d=mx-mn;
+ c.v=mx/255;if(!mx)return;
+ c.s=d/mx;if(!d)return;
+ let h=mx===r?(g-b)/d%6:mx===g?(b-r)/d+2:(r-g)/d+4;h*=60;c.h=h<0?h+360:h;
+}
+const ctl={todas:{h:0,s:0,v:1},0:{h:0,s:0,v:1},1:{h:0,s:0,v:1}};
+
+/* ---- Cola: como máximo una petición en vuelo, siempre el último valor ---- */
+const cola=new Map();let ocupado=false;
+function encolar(k,f){cola.delete(k);cola.set(k,f);bombear()}
+async function bombear(){
+ if(ocupado)return;ocupado=true;
+ while(cola.size){
+  const[k,f]=cola.entries().next().value;cola.delete(k);
+  const[url,body]=f();
+  try{const s=await post(url,body);if(s&&typeof s==="object")respuesta(s)}
+  catch(e){toast(e.message)}
+ }
+ ocupado=false;ultimo=Date.now();
+}
+function respuesta(s){
+ if(typeof s.encendido==="boolean"&&!cola.has("enc")&&Date.now()-toqueEnc>1500)$("#enc").checked=s.encendido;
+ pintarOficina(s);
+ if(!cola.size)pintarAnim(s);
+}
+// Estado de oficina a partir del Estado: ambas blancas → libre; ambas rojas → en_junta
+function oficinaDe(s){
+ const t=(s&&s.tiras)||[],ok=f=>t.length>=2&&t.slice(0,2).every(x=>x&&(!x.efecto||x.efecto==="solido")&&Array.isArray(x.color)&&f(x.color));
+ if(ok(([r,g,b])=>r>0&&r===g&&g===b))return"libre";
+ if(ok(([r,g,b])=>r>0&&!g&&!b))return"en_junta";
+ return null;
+}
+function pintarOficina(s){
+ const ap=s.encendido===false,e=ap?null:oficinaDe(s);
+ $("#oLibre").classList.toggle("act",e==="libre");$("#oJunta").classList.toggle("act",e==="en_junta");
+ $("#oLibre").setAttribute("aria-pressed",e==="libre");$("#oJunta").setAttribute("aria-pressed",e==="en_junta");
+ T("#ofiEst",ap?"Apagado":e?"":"Ninguno de los dos (color personalizado)");
+}
+document.querySelectorAll(".ofi button").forEach(b=>b.onclick=()=>{
+ const e=b.dataset.e;
+ document.querySelectorAll(".ofi button").forEach(x=>x.classList.toggle("act",x===b));T("#ofiEst","");
+ anim=null;pintarAnim();
+ ultimo=Date.now();encolar("ofi",()=>["/api/oficina",{estado:e}]);
+});
+// Tocar la rueda o la intensidad vuelve a color sólido: ninguna animación queda activa
+const enviarColor=d=>{anim=null;pintarAnim();encolar("c"+d,()=>["/api/color",{tira:d,rgb:rgbDe(ctl[d]),brillo:255}])};
+
+/* ---- Animaciones ---- */
+const ANIS=[
+ ["autoplay","Autoplay","autoplay",0,"linear-gradient(90deg,#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00)"],
+ ["color_energy","Color energy","color_energy",0,"linear-gradient(90deg,#000,#f0f 15%,#000 30%,#0ff 45%,#000 60%,#ff0 75%,#000)"],
+ ["color_gradual","Color gradual","color_gradual",0,"linear-gradient(90deg,#f40,#f0a,#80f,#f0a,#f40)"],
+ ["marquee_r","Marquee rojo","marquee",[255,0,0],"repeating-linear-gradient(90deg,#f00 0 15px,#300 15px 30px)"],
+ ["marquee_c","Marquee cian","marquee",[0,255,255],"repeating-linear-gradient(90deg,#0ff 0 15px,#033 15px 30px)"],
+ ["color_water","Color water","color_water",0,"linear-gradient(90deg,#013,#06f,#0ff,#06f,#013)"],
+ ["sirena","Sirena","sirena",0,"linear-gradient(90deg,#f00 0 45%,#fff 45% 55%,#00f 55%)"],
+ ["ciclo","Ciclo","ciclo",0,"linear-gradient(90deg,#f00 0 25%,#0f0 0 50%,#00f 0 75%,#fff 0)"]
+].map(([k,t,n,c,p])=>({k,t,n,c,p}));
+let anim=null;
+ANIS.forEach(a=>{
+ const b=document.createElement("button");b.type="button";b.dataset.k=a.k;
+ const i=document.createElement("i");i.style.backgroundImage=a.p;b.append(i,a.t);
+ b.onclick=()=>{anim=a.k;pintarAnim();ultimo=Date.now();enviarAnim()};
+ $("#anis").appendChild(b);
+});
+function enviarAnim(){
+ const a=ANIS.find(x=>x.k===anim);if(!a)return;
+ encolar("ani",()=>{const b={tira:"todas",nombre:a.n,velocidad:+$("#vel").value};if(a.c)b.color=a.c;return["/api/efecto",b]});
+}
+// Animación activa según el Estado: las dos tiras con el mismo efecto (distinto de sólido)
+function animDe(s){
+ const t=(s&&s.tiras)||[];if(s.encendido===false||t.length<2)return null;
+ const[x,y]=t,e=x&&x.efecto;
+ if(!e||e==="solido"||!y||y.efecto!==e)return null;
+ if(e!=="marquee")return(ANIS.find(a=>a.n===e)||{}).k||null;
+ const tipo=c=>{const[r,g,b]=Array.isArray(c)?c:[0,0,0];return r>=128&&g<64&&b<64?"marquee_r":r<64&&g>=128&&b>=128?"marquee_c":null};
+ const k=tipo(x.color);return k&&k===tipo(y.color)?k:null;
+}
+function pintarAnim(s){
+ if(s)anim=animDe(s);
+ document.querySelectorAll("#anis button").forEach(b=>{const on=b.dataset.k===anim;b.classList.toggle("act",on);b.setAttribute("aria-pressed",on)});
+}
+const vel=$("#vel");
+vel.addEventListener("input",()=>{T("#velV",vel.value);ultimo=Date.now();if(anim)enviarAnim()});
+vel.addEventListener("pointerdown",()=>arrastrando=true);
+["pointerup","pointercancel","change"].forEach(n=>vel.addEventListener(n,()=>{arrastrando=false;ultimo=Date.now()}));
+
+/* ---- Rueda de color ---- */
+const PAD=14,discos={};
+function disco(n,p){
+ const k=n+"/"+p;if(discos[k])return discos[k];
+ const im=new ImageData(n,n),d=im.data,c=n/2,R=c-p;
+ for(let y=0;y<n;y++)for(let x=0;x<n;x++){
+  const dx=x+.5-c,dy=y+.5-c,r=Math.hypot(dx,dy),a=Math.min(1,R-r+.5);
+  if(a<=0)continue;
+  const h=(Math.atan2(dy,dx)*180/Math.PI+360)%360,q=hsv(h,Math.min(1,r/R)),i=(y*n+x)*4;
+  d[i]=q[0]*255;d[i+1]=q[1]*255;d[i+2]=q[2]*255;d[i+3]=a*255;
+ }
+ return discos[k]=im;
+}
+const ruedas=[];
+function bloque(d,titulo){
+ const el=$(d==="todas"?"#bJuntas":"#b"+d),c=ctl[d];
+ el.innerHTML=(titulo?"<h3>"+titulo+"</h3>":"")+'<canvas role="slider" aria-label="Color"></canvas><div class="int"><span>Intensidad</span><b><i></i><span>100 %</span></b></div><input type="range" min="0" max="100" value="100" aria-label="Intensidad">';
+ const cv=el.querySelector("canvas"),rg=el.querySelector("input"),sw=el.querySelector(".int i"),pv=el.querySelector(".int span:last-child");
+ function dibujar(){
+  const n=cv.width;if(!n||!cv.clientWidth)return;
+  const g=cv.getContext("2d"),k=n/cv.clientWidth,R=n/2-PAD*k,a=c.h*Math.PI/180,x=n/2+Math.cos(a)*c.s*R,y=n/2+Math.sin(a)*c.s*R;
+  g.putImageData(disco(n,Math.round(PAD*k)),0,0);
+  g.beginPath();g.arc(x,y,11*k,0,7);g.fillStyle=css(hsv(c.h,c.s).map(v=>Math.round(v*255)));g.fill();
+  g.lineWidth=3*k;g.strokeStyle="#fff";g.stroke();
+  g.beginPath();g.arc(x,y,12.5*k,0,7);g.lineWidth=k;g.strokeStyle="#0009";g.stroke();
+ }
+ function pintar(){
+  dibujar();
+  const p=Math.round(c.v*100);if(document.activeElement!==rg||!arrastrando)rg.value=p;pv.textContent=p+" %";
+  sw.style.background=css(rgbDe(c));
+  rg.style.background="linear-gradient(90deg,#000,"+css(hsv(c.h,c.s).map(v=>Math.round(v*255)))+")";
+ }
+ function ajustar(){const w=cv.clientWidth;if(!w)return;const n=Math.round(w*(window.devicePixelRatio||1));if(cv.width!==n)cv.width=cv.height=n;dibujar()}
+ function elegir(e){
+  const r=cv.getBoundingClientRect(),dx=e.clientX-r.left-r.width/2,dy=e.clientY-r.top-r.height/2,R=r.width/2-PAD;
+  c.h=(Math.atan2(dy,dx)*180/Math.PI+360)%360;c.s=Math.min(1,Math.hypot(dx,dy)/R);
+  if(!c.v){c.v=1}
+  pintar();enviarColor(d);
+ }
+ cv.addEventListener("pointerdown",e=>{if(e.button)return;arrastrando=true;try{cv.setPointerCapture(e.pointerId)}catch(x){}elegir(e);e.preventDefault()});
+ cv.addEventListener("pointermove",e=>{if(arrastrando&&cv.hasPointerCapture(e.pointerId))elegir(e)});
+ const soltar=()=>{arrastrando=false;ultimo=Date.now()};
+ cv.addEventListener("pointerup",soltar);cv.addEventListener("pointercancel",soltar);
+ rg.addEventListener("input",()=>{c.v=rg.value/100;ultimo=Date.now();pintar();enviarColor(d)});
+ rg.addEventListener("pointerdown",()=>arrastrando=true);
+ rg.addEventListener("pointerup",soltar);rg.addEventListener("change",soltar);
+ const o={ajustar,pintar};ruedas.push(o);return o;
+}
+const R3={todas:bloque("todas"),0:bloque(0,"Tira 1"),1:bloque(1,"Tira 2")};
+function pintarTodo(){ruedas.forEach(r=>{r.ajustar();r.pintar()})}
+
+/* ---- Interruptores ---- */
+// Pestaña por defecto: Trabajo (el valor viejo "oficina" equivale a "trabajo")
+let modo=leer("luz_modo")==="libre"?"libre":"trabajo";
+if(leer("luz_modo")==="oficina")guardar("luz_modo","trabajo");
+function mostrar(){
+ const o=modo==="trabajo",j=$("#juntas").checked;
+ $("#vLibre").hidden=$("#lJuntas").hidden=o;$("#vTrab").hidden=!o;
+ $("#mLibre").setAttribute("aria-selected",!o);$("#mTrab").setAttribute("aria-selected",o);
+ $("#bJuntas").hidden=!j;$("#bSep").hidden=j;pintarTodo();
+}
+document.querySelectorAll(".seg button").forEach(b=>b.onclick=()=>{modo=b.dataset.m;guardar("luz_modo",modo);mostrar()});
+$("#juntas").checked=leer("luz_juntas")!=="0";
+$("#juntas").onchange=e=>{
+ const j=e.target.checked;guardar("luz_juntas",j?"1":"0");
+ if(j)Object.assign(ctl.todas,ctl[0]);else{Object.assign(ctl[0],ctl.todas);Object.assign(ctl[1],ctl.todas)}
+ mostrar();
+};
+$("#enc").onchange=e=>{toqueEnc=Date.now();const v=e.target.checked;encolar("enc",()=>["/api/encender",{encendido:v}])};
+window.addEventListener("resize",pintarTodo);
+
+/* ---- Estado ---- */
+async function consultar(){
+ const quieto=()=>!arrastrando&&!cola.size&&!ocupado&&Date.now()-ultimo>1500;
+ if(enOta||enSet||consultando||document.hidden||!quieto())return;
+ consultando=true;const g=gen;
+ try{
+  const s=await getJ("/api/estado",3000);
+  if(g!==gen||!quieto())return;
+  if(typeof s.encendido==="boolean"&&Date.now()-toqueEnc>1500)$("#enc").checked=s.encendido;
+  pintarOficina(s);pintarAnim(s);
+  const t=s.tiras||[];
+  if(anim&&t[0]&&typeof t[0].velocidad==="number"){vel.value=t[0].velocidad;T("#velV",vel.value)}
+  [0,1].forEach(i=>{if(t[i])desdeRgb(ctl[i],t[i].color)});
+  if(t[0])desdeRgb(ctl.todas,t[0].color);
+  ruedas.forEach(r=>r.pintar());
+ }catch(e){}
+ finally{consultando=false}
+}
+
+/* ---- Wi-Fi ---- */
+async function cargarWifi(){
+ try{const w=await getJ("/api/wifi",4000);
+  T("#wifiEst",w.conectado?"Conectado a «"+w.ssid+"»":w.ssid?"Sin conexión a «"+w.ssid+"» (modo AP)":"Sin red configurada (modo AP)");
+  if(w.ssid&&!$("#ssid").value)$("#ssid").value=w.ssid;
+ }catch(e){T("#wifiEst","No se pudo leer la configuración de Wi-Fi.")}
+}
+async function cargarInfo(){
+ const L=$("#info"),fila=(k,v)=>{const a=document.createElement("dt"),b=document.createElement("dd");a.textContent=k;b.textContent=v==null||v===""?"—":v;L.append(a,b)};
+ try{const i=await getJ("/api/info",4000),r=i.rssi;L.textContent="";
+  fila("Versión",i.version);fila("IP",i.ip);
+  fila("Señal",i.modo!=="ap"&&typeof r==="number"&&r?r+" dBm ("+(r>-55?"excelente":r>-67?"buena":r>-78?"regular":"débil")+")":null);
+  fila("Modo",i.modo==="ap"?"Punto de acceso"+(i.ssid_ap?" «"+i.ssid_ap+"»":""):i.modo==="sta"?"Cliente Wi-Fi"+(i.ssid?" «"+i.ssid+"»":""):i.modo);
+  fila("Partición",i.particion?i.particion+(i.particion_estado?" ("+i.particion_estado+")":""):null);
+ }catch(e){L.textContent="";fila("Estado","No se pudo leer la información.")}
+}
+$("#bRedes").onclick=async()=>{
+ const b=$("#bRedes"),L=$("#redes");b.disabled=true;T("#bRedes","Buscando…");L.textContent="";
+ try{const r=await getJ("/api/wifi/redes",20000);
+  if(!r.length)L.textContent="No se encontraron redes de 2.4 GHz.";
+  r.forEach(n=>{const x=document.createElement("button");x.type="button";
+   const bars=n.rssi>-55?"▂▄▆█":n.rssi>-67?"▂▄▆":n.rssi>-78?"▂▄":"▂";
+   x.textContent=(n.segura?"🔒 ":"")+n.ssid+"  "+bars;
+   x.onclick=()=>{$("#ssid").value=n.ssid;$("#wclave").value="";$("#wclave").focus()};L.appendChild(x)});
+ }catch(x){toast("No se pudieron buscar redes")}finally{b.disabled=false;T("#bRedes","Buscar redes")}
+};
+$("#fWifi").onsubmit=async e=>{
+ e.preventDefault();const b=e.target.querySelector("button"),s=$("#ssid").value.trim();b.disabled=true;
+ try{await post("/api/wifi",{ssid:s,clave:$("#wclave").value});$("#wclave").value="";toast("Red guardada. El equipo se está conectando…",1);T("#wifiEst","Conectando a «"+s+"»…")}
+ catch(x){toast(x.message)}finally{b.disabled=false}
+};
+
+/* ---- Firmware (OTA) ---- */
+function barra(p){$("#barra").style.width=p+"%"}
+$("#bOta").onclick=()=>$("#bin").click();
+$("#otaX").onclick=()=>{if(!enOta)$("#ota").hidden=true};
+$("#bin").onchange=async()=>{
+ const f=$("#bin").files[0];$("#bin").value="";
+ if(!f)return;
+ if(!/\.bin$/i.test(f.name))return toast("El archivo debe terminar en .bin");
+ try{const h=new Uint8Array(await f.slice(0,1).arrayBuffer());if(h[0]!==0xE9)return toast("El archivo no parece un firmware de ESP32")}catch(e){return toast("No se pudo leer el archivo")}
+ $("#ota").hidden=false;T("#otaArch",f.name+" · "+(f.size/1024).toFixed(0)+" KB");
+ enOta=true;$("#otaX").disabled=true;barra(0);T("#otaMsg","Subiendo… 0 %");
+ const x=new XMLHttpRequest();let enviado=false;
+ x.open("POST","/api/ota");
+ x.setRequestHeader("X-API-Key",KEY);
+ x.setRequestHeader("Content-Type","application/octet-stream");
+ x.upload.onprogress=e=>{if(e.lengthComputable){const p=Math.round(e.loaded*100/e.total);barra(p);T("#otaMsg",p<100?"Subiendo… "+p+" %":"Escribiendo y verificando…");if(p>=100)enviado=true}};
+ const fin=m=>{enOta=false;$("#otaX").disabled=false;barra(0);T("#otaMsg",m)};
+ x.onload=()=>{
+  if(x.status>=200&&x.status<300){barra(100);esperarReinicio()}
+  else fin(x.status===401?"La API key fue rechazada (401).":"La actualización falló (error "+x.status+").");
+ };
+ x.onerror=()=>{if(enviado)esperarReinicio();else fin("Se perdió la conexión durante la subida.")};
+ x.send(f);
+};
+function esperarReinicio(){
+ let n=0;T("#otaMsg","Reiniciando…");
+ const intento=async()=>{
+  n++;
+  try{
+   const i=await getJ("/api/info",2500);
+   enOta=false;$("#otaX").disabled=false;
+   T("#otaMsg","Listo. Versión actual: "+(i.version||"?"));toast("Actualización completada",1);consultar();
+  }catch(e){T("#otaMsg","Reiniciando… (intento "+n+")");setTimeout(intento,2000)}
+ };
+ setTimeout(intento,4000);
+}
+
+/* ---- Vistas: principal y #settings (el botón atrás del navegador también vuelve) ---- */
+let yPrin=0,desdePrin=false;
+function ruta(){
+ const s=location.hash==="#settings";
+ if(s===enSet)return;
+ if(s)yPrin=scrollY;else desdePrin=false;
+ enSet=s;$("#vPrin").hidden=s;$("#vSet").hidden=!s;$("#aSet").hidden=s;
+ if(s){scrollTo(0,0);cargarWifi();cargarInfo()}else{mostrar();scrollTo(0,yPrin);consultar()}
+}
+$("#aSet").onclick=()=>{desdePrin=true};
+$("#bVolver").onclick=()=>{if(desdePrin)history.back();else{history.replaceState(null,"",location.pathname+location.search);ruta()}};
+window.addEventListener("hashchange",ruta);
+
+mostrar();ruta();consultar();
+setInterval(consultar,3000);
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)consultar()});
+</script>
+</body>
+</html>

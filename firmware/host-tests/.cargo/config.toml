@@ -1,0 +1,3 @@
+# Tests en el host (x86_64) de la lógica pura del firmware.
+[build]
+target = "x86_64-unknown-linux-gnu"

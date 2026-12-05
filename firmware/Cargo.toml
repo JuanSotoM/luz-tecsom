@@ -1,0 +1,33 @@
+[package]
+name = "luz-esp32"
+version = "0.3.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1.0.105"
+esp-idf-svc = "0.54.2"
+log = "0.4.35"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+
+[build-dependencies]
+embuild = "0.33.7"
+
+[[bin]]
+name = "luz-esp32"
+harness = false   # no usar el harness de test en el target
+
+[profile.release]
+opt-level = "s"
+
+[profile.dev]
+debug = true
+opt-level = "z"
+
+[features]
+default = ["mdns"]
+mdns = []
+
+# mDNS (luz.local): en ESP-IDF v5 es un componente remoto
+[[package.metadata.esp-idf-sys.extra_components]]
+remote_component = { name = "espressif/mdns", version = "1.8" }

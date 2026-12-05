@@ -1,0 +1,7 @@
+/firmware/target
+/firmware/host-tests/target
+/firmware/.embuild
+/firmware/target-build*.log
+/herramientas/sigrok-src/
+/firmware/dist
+/herramientas/sniffer/build/
