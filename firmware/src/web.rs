@@ -3,6 +3,8 @@
 //! - Los GET son públicos. Todo POST exige la key fija [`API_KEY`], en `X-API-Key: <key>`
 //!   o en `Authorization: Bearer <key>`; si falta o no coincide → 401.
 //! - La página (`GET /`) se sirve con el marcador `__API_KEY__` ya reemplazado por la key.
+//! - La documentación del API vive en `docs/API.md` (única fuente): se incrusta al compilar y
+//!   se sirve en `GET /api` (HTML) y `GET /api.md` (Markdown). Al tocar una ruta, actualízala.
 //! - Cuerpos JSON de hasta [`MAX_CUERPO`] bytes (salvo `/api/ota`).
 //! - Errores: 400 (JSON o valores inválidos), 401 (sin autenticación), 413 (cuerpo grande),
 //!   500, siempre con `{"error": "..."}`.
@@ -28,6 +30,12 @@ use crate::wifi::Wifi;
 /// Límite de cuerpo para las rutas JSON.
 pub const MAX_CUERPO: usize = 2048;
 const INDEX_HTML: &str = include_str!("web/index.html");
+/// Documentación del API: el mismo `docs/API.md` del repositorio, incrustado al compilar.
+/// Se sirve en `GET /api` (renderizado por `web/api.html`) y en crudo en `GET /api.md`.
+const API_MD: &str = include_str!("../docs/API.md");
+const API_HTML: &str = include_str!("web/api.html");
+/// Marcador de `web/api.html` que se reemplaza por el Markdown (escapado para HTML).
+const MARCADOR_API_MD: &str = "__API_MD__";
 
 /// Única API key, fija en el firmware. Para cambiarla: editar esta línea y recompilar (y
 /// flashear o subir por OTA). La página la recibe en `GET /` (marcador `__API_KEY__`).
@@ -72,7 +80,7 @@ impl From<anyhow::Error> for ErrorApi {
 /// Arranca el servidor en el puerto 80 y registra las rutas. Hay que conservar el valor
 /// devuelto (si se suelta, el servidor se detiene).
 pub fn iniciar(ctx: Contexto) -> Result<EspHttpServer<'static>> {
-    // 14 rutas registradas: margen para crecer sin que `fn_handler` falle al arrancar.
+    // 16 rutas registradas: margen para crecer sin que `fn_handler` falle al arrancar.
     let conf = Configuration {
         stack_size: 10240,
         max_uri_handlers: 24,
@@ -94,6 +102,28 @@ pub fn iniciar(ctx: Contexto) -> Result<EspHttpServer<'static>> {
             &[("Content-Type", "text/html; charset=utf-8"), ("Cache-Control", "no-cache")],
         )?;
         resp.write_all(pagina.as_bytes())?;
+        Ok(())
+    })?;
+
+    // Documentación: docs/API.md con la key real en lugar de `__API_KEY__`.
+    let doc_md = API_MD.replace(MARCADOR_API_KEY, API_KEY);
+    let doc_html = API_HTML.replace(MARCADOR_API_MD, &escapar_html(&doc_md));
+    srv.fn_handler("/api", Method::Get, move |req| -> Result<()> {
+        let mut resp = req.into_response(
+            200,
+            Some("OK"),
+            &[("Content-Type", "text/html; charset=utf-8"), ("Cache-Control", "no-cache")],
+        )?;
+        resp.write_all(doc_html.as_bytes())?;
+        Ok(())
+    })?;
+    srv.fn_handler("/api.md", Method::Get, move |req| -> Result<()> {
+        let mut resp = req.into_response(
+            200,
+            Some("OK"),
+            &[("Content-Type", "text/markdown; charset=utf-8"), ("Cache-Control", "no-cache")],
+        )?;
+        resp.write_all(doc_md.as_bytes())?;
         Ok(())
     })?;
 
@@ -401,6 +431,20 @@ fn leer_json<T: DeserializeOwned>(req: &mut Req<'_, '_>) -> Result<T, ErrorApi> 
         return Err(ErrorApi::invalido("falta el cuerpo JSON"));
     }
     serde_json::from_slice(&cuerpo).map_err(|e| ErrorApi::invalido(format!("JSON inválido: {e}")))
+}
+
+/// Escapa `&`, `<` y `>` para meter texto dentro de un elemento HTML.
+fn escapar_html(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + s.len() / 16);
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            _ => out.push(c),
+        }
+    }
+    out
 }
 
 fn razon(status: u16) -> &'static str {

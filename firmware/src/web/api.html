@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>API · Luz</title>
+<style>
+:root{--g:#111418;--c:#1b2027;--i:#252b34;--b:#323a46;--t:#e8ecf1;--m:#9aa5b4;--a:#ffb13b;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--g);color:var(--t);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:860px;margin:0 auto;padding:8px 16px 64px}
+nav{padding:14px 0}
+a{color:var(--a)}
+h1{font-size:26px;margin:8px 0 12px}
+h2{font-size:20px;margin:36px 0 12px;padding-top:12px;border-top:1px solid var(--b)}
+h3{font-size:17px;margin:28px 0 10px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+hr{border:0;border-top:1px solid var(--b);margin:32px 0}
+code{font:14px ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--i);padding:1px 5px;border-radius:5px;word-break:break-word}
+pre{background:var(--c);border:1px solid var(--b);border-radius:10px;padding:12px 14px;overflow-x:auto}
+pre code{background:none;padding:0;word-break:normal;white-space:pre}
+.tw{overflow-x:auto;margin:0 0 16px}
+table{border-collapse:collapse;min-width:100%;font-size:15px}
+th,td{border:1px solid var(--b);padding:6px 10px;text-align:left;vertical-align:top}
+th{background:var(--c)}
+blockquote{margin:0 0 16px;padding:8px 14px;border-left:3px solid var(--a);background:var(--c);color:var(--m)}
+blockquote p{margin:0}
+ul{padding-left:22px}
+li{margin:4px 0}
+</style>
+</head>
+<body>
+<main>
+<nav><a href="/">← Volver al control</a> · <a href="/api.md">Ver Markdown</a></nav>
+<article id="doc"></article>
+</main>
+<pre id="md" hidden>__API_MD__</pre>
+<script>
+// Renderizador mínimo de Markdown (sin dependencias: la página también funciona en modo AP
+// sin internet). Cubre lo que usa docs/API.md: títulos, párrafos, listas (anidadas),
+// tablas, bloques de código, citas, separadores, `código`, **negritas** y [enlaces](url).
+(function () {
+  var esc = function (s) {
+    return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  };
+  var slug = function (s) {
+    return s.toLowerCase().replace(/<[^>]+>/g, "").replace(/[^\p{L}\p{N}\s-]/gu, "").trim().replace(/\s+/g, "-");
+  };
+  function inline(s) {
+    var codes = [];
+    s = s.replace(/`([^`]+)`/g, function (_, c) { codes.push(c); return "\u0000" + (codes.length - 1) + "\u0000"; });
+    s = esc(s)
+      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+      .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, '<a href="$2">$1</a>');
+    return s.replace(/\u0000(\d+)\u0000/g, function (_, i) { return "<code>" + esc(codes[+i]) + "</code>"; });
+  }
+  var celdas = function (l) {
+    return l.trim().replace(/^\|/, "").replace(/\|$/, "").split(/(?<!\\)\|/).map(function (c) { return c.trim().replace(/\\\|/g, "|"); });
+  };
+  function lista(ls) {
+    // ls: líneas de una lista; la sangría marca el anidamiento.
+    var html = "<ul>", i = 0;
+    var base = ls[0].match(/^\s*/)[0].length;
+    while (i < ls.length) {
+      var item = inline(ls[i].replace(/^\s*[-*]\s+/, ""));
+      var j = i + 1, hijos = [];
+      while (j < ls.length && ls[j].match(/^\s*/)[0].length > base) hijos.push(ls[j++]);
+      html += "<li>" + item + (hijos.length ? lista(hijos) : "") + "</li>";
+      i = j;
+    }
+    return html + "</ul>";
+  }
+  function render(md) {
+    var L = md.replace(/\r/g, "").split("\n"), out = [], i = 0;
+    var esLista = function (l) { return /^\s*[-*]\s+/.test(l); };
+    var esTabla = function (k) { return /^\s*\|/.test(L[k] || "") && /^\s*\|?\s*:?-{3,}/.test(L[k + 1] || ""); };
+    while (i < L.length) {
+      var l = L[i], m;
+      if (!l.trim()) { i++; continue; }
+      if (/^```/.test(l)) {
+        var code = [];
+        for (i++; i < L.length && !/^```/.test(L[i]); i++) code.push(L[i]);
+        i++;
+        out.push("<pre><code>" + esc(code.join("\n")) + "</code></pre>");
+      } else if ((m = l.match(/^(#{1,6})\s+(.*)$/))) {
+        var h = inline(m[2]);
+        out.push("<h" + m[1].length + ' id="' + slug(h) + '">' + h + "</h" + m[1].length + ">");
+        i++;
+      } else if (/^(-{3,}|\*{3,})\s*$/.test(l)) {
+        out.push("<hr>"); i++;
+      } else if (esTabla(i)) {
+        var cab = celdas(L[i]), filas = [];
+        for (i += 2; i < L.length && /^\s*\|/.test(L[i]); i++) filas.push(celdas(L[i]));
+        out.push('<div class="tw"><table><thead><tr>' + cab.map(function (c) { return "<th>" + inline(c) + "</th>"; }).join("") +
+          "</tr></thead><tbody>" + filas.map(function (f) {
+            return "<tr>" + f.map(function (c) { return "<td>" + inline(c) + "</td>"; }).join("") + "</tr>";
+          }).join("") + "</tbody></table></div>");
+      } else if (esLista(l)) {
+        var ls = [];
+        while (i < L.length && (esLista(L[i]) || (/^\s+\S/.test(L[i]) && ls.length))) ls.push(L[i++]);
+        out.push(lista(ls));
+      } else if (/^>\s?/.test(l)) {
+        var q = [];
+        while (i < L.length && /^>\s?/.test(L[i])) q.push(L[i++].replace(/^>\s?/, ""));
+        out.push("<blockquote><p>" + inline(q.join(" ")) + "</p></blockquote>");
+      } else {
+        var p = [];
+        while (i < L.length && L[i].trim() && !/^(```|#{1,6}\s|>|(-{3,}|\*{3,})\s*$)/.test(L[i]) && !esLista(L[i]) && !esTabla(i)) p.push(L[i++]);
+        out.push("<p>" + inline(p.join(" ")) + "</p>");
+      }
+    }
+    return out.join("\n");
+  }
+  document.getElementById("doc").innerHTML = render(document.getElementById("md").textContent);
+  if (location.hash) {
+    var el = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+    if (el) el.scrollIntoView();
+  }
+})();
+</script>
+</body>
+</html>
