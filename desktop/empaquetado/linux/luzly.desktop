@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Luzly
+Comment=Disponibilidad de la oficina
+Exec=luzly
+Icon=luzly
+Terminal=false
+Categories=Utility;
+StartupWMClass=luzly

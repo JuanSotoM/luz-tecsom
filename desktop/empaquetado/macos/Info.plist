@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key><string>mx.tecsom.luzly</string>
+	<key>CFBundleName</key><string>Luzly</string>
+	<key>CFBundleDisplayName</key><string>Luzly</string>
+	<key>CFBundleExecutable</key><string>luzly</string>
+	<key>CFBundleIconFile</key><string>luzly</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleVersion</key><string>@VERSION@</string>
+	<key>CFBundleShortVersionString</key><string>@VERSION@</string>
+	<key>CFBundleDevelopmentRegion</key><string>es</string>
+	<key>LSMinimumSystemVersion</key><string>11.0</string>
+	<!-- Solo barra de menús: sin icono en el Dock -->
+	<key>LSUIElement</key><true/>
+	<key>NSHighResolutionCapable</key><true/>
+	<!-- macOS 15+ pide permiso para hablar con equipos de la red local -->
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Para encontrar la luz de la oficina y conectarse a ella.</string>
+	<key>NSBonjourServices</key>
+	<array><string>_luzly._tcp</string></array>
+</dict>
+</plist>

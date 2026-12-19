@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<title>Icono de aplicación LED</title>
+<defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#343941"/><stop offset="1" stop-color="#1C2026"/></linearGradient></defs>
+<rect x="62" y="62" width="900" height="900" rx="208" fill="url(#bg)"/>
+<rect x="64" y="64" width="896" height="896" rx="206" fill="none" stroke="#FFFFFF" stroke-opacity=".085" stroke-width="4"/>
+<path d="M 310 678 V 492 C 310 367 396 308 512 308 C 628 308 714 367 714 492 V 678" fill="none" stroke="#FFFFFF" stroke-width="82" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
