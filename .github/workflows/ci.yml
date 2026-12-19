@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "desarrollo/**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  nucleo:
+    name: Núcleo y pruebas de host del firmware
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
+      - run: cargo fmt --check
+        working-directory: nucleo
+      - run: cargo clippy --all-features --all-targets -- -D warnings
+        working-directory: nucleo
+      - run: cargo test --all-features
+        working-directory: nucleo
+      - run: cargo test
+        working-directory: firmware/host-tests
+
+  escritorio:
+    name: Escritorio (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+      - run: rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      # Detección de micrófono contra un PulseAudio real con dispositivos virtuales.
+      - name: Micrófono en Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -qy pulseaudio pulseaudio-utils
+          pulseaudio --start --exit-idle-time=-1
+          cargo test --locked -- --ignored
+
+  firmware:
+    name: Firmware ESP32
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: firmware
+    steps:
+      - uses: actions/checkout@v4
+      - uses: esp-rs/xtensa-toolchain@v1.6
+        with:
+          buildtargets: esp32
+          ldproxy: true
+      - uses: actions/cache@v4
+        with:
+          path: ~/.espressif
+          key: espressif-${{ hashFiles('firmware/.cargo/config.toml', 'firmware/sdkconfig.defaults') }}
+      - run: cargo build --release --locked
+      - name: Generar la imagen OTA
+        run: |
+          curl -fsSL https://github.com/esp-rs/espflash/releases/download/v4.7.0/espflash-x86_64-unknown-linux-gnu.zip -o "$RUNNER_TEMP/espflash.zip"
+          unzip -q "$RUNNER_TEMP/espflash.zip" -d "$RUNNER_TEMP"
+          "$RUNNER_TEMP/espflash" save-image --chip esp32 target/xtensa-esp32-espidf/release/luz-esp32 luz-esp32.bin
+          # La imagen debe caber en la partición OTA (0x1E0000 bytes).
+          test "$(stat -c %s luz-esp32.bin)" -le $((0x1E0000))
+      - uses: actions/upload-artifact@v4
+        with:
+          name: luz-esp32
+          path: firmware/luz-esp32.bin

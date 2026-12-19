@@ -1,0 +1,70 @@
+name: Publicar
+
+# Con una etiqueta `escritorio-v*` crea un borrador de versión con los tres instaladores.
+on:
+  push:
+    tags: ["escritorio-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  compilar:
+    strategy:
+      matrix:
+        include:
+          - os: macos-latest
+            objetivos: aarch64-apple-darwin x86_64-apple-darwin
+          - os: windows-latest
+            objetivos: x86_64-pc-windows-msvc
+          # La más antigua disponible: el binario exige una glibc igual o más nueva.
+          - os: ubuntu-22.04
+            objetivos: x86_64-unknown-linux-gnu
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: desktop
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add ${{ matrix.objetivos }}
+      - name: macOS
+        if: runner.os == 'macOS'
+        # Sin certificado se firma ad hoc. Para distribuir, ver docs/instalacion.md.
+        run: empaquetado/macos/empaquetar.sh
+      - name: Linux
+        if: runner.os == 'Linux'
+        run: empaquetado/linux/empaquetar.sh
+      - name: Windows
+        if: runner.os == 'Windows'
+        run: |
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          # Ejecutable autónomo: sin depender del paquete de Visual C++.
+          RUSTFLAGS="-C target-feature=+crt-static" cargo build --release --locked
+          choco install innosetup --no-progress -y
+          MSYS_NO_PATHCONV=1 "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" "/DVersion=$VERSION" empaquetado/windows/luzly.iss
+      - uses: actions/upload-artifact@v4
+        with:
+          name: luzly-${{ runner.os }}
+          path: |
+            desktop/dist/*.dmg
+            desktop/dist/*.tar.gz
+            desktop/dist/*.exe
+          if-no-files-found: error
+
+  borrador:
+    needs: compilar
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --draft --title "Luzly ${GITHUB_REF_NAME#escritorio-v}" --repo "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ github.token }}
