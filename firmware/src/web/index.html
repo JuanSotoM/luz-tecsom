@@ -40,12 +40,12 @@ input[type=range]::-moz-range-track{background:transparent}
 .seg{display:flex;background:var(--c);border:var(--l);border-radius:12px;padding:4px;gap:4px;margin:0 0 14px}
 .seg button{flex:1;min-height:40px;border:0;background:transparent;color:var(--m)}
 .seg button[aria-selected=true]{background:var(--i);color:var(--t);box-shadow:0 1px 3px #0006}
-.ofi{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-.ofi button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;min-height:190px;padding:18px 10px;border:2px solid var(--b);border-radius:18px;background:var(--c);font-size:18px}
-.ofi button i{width:72px;height:72px;border-radius:50%;border:var(--l)}
-.ofi button.act{border-color:var(--a);background:#2a2416;box-shadow:0 0 0 3px #ffb13b33}
-.ofi button.act:after{content:"Activo";font-size:12px;color:var(--a);margin-top:-8px}
-#ofiEst{text-align:center;color:var(--m);margin:14px 0 0;min-height:1.45em}
+#ofUsu{display:flex;flex-direction:column;gap:10px}
+#ofUsu div{display:flex;align-items:center;gap:10px}
+#ofUsu i{width:18px;height:18px;border-radius:50%;border:var(--l);flex:none}
+#ofUsu span{flex:1;min-width:0;overflow-wrap:anywhere}
+#ofUsu small{color:var(--m)}
+#ofUsu button{min-height:32px;padding:4px 10px;font-size:13px}
 .anis{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .anis button{display:flex;flex-direction:column;align-items:stretch;gap:8px;padding:10px;border:2px solid var(--b);border-radius:14px;text-align:left;font-size:15px;min-width:0}
 .anis i{display:block;height:34px;border-radius:8px;border:var(--l);background-size:150px 100%}
@@ -66,8 +66,8 @@ input[type=text],input[type=password]{width:100%;min-height:46px;padding:10px 12
 .nota{font-size:13px;color:var(--m);margin:8px 0 0}
 #redes{display:flex;flex-direction:column;gap:6px;margin:8px 0}
 #redes button{text-align:left;font-weight:500}
-#ota{position:fixed;inset:0;background:#000b;display:flex;align-items:center;justify-content:center;padding:16px;z-index:30}
-#ota>div{background:var(--c);border:var(--l);border-radius:16px;padding:20px;width:100%;max-width:380px}
+.capa{position:fixed;inset:0;background:#000b;display:flex;align-items:center;justify-content:center;padding:16px;z-index:30}
+.capa>div{background:var(--c);border:var(--l);border-radius:16px;padding:20px;width:100%;max-width:380px}
 .barra{height:12px;background:var(--i);border:var(--l);border-radius:6px;overflow:hidden;margin-top:12px}
 .barra i{display:block;height:100%;width:0;background:var(--a);transition:width .2s}
 #toast{position:fixed;left:50%;bottom:20px;transform:translate(-50%,calc(100% + 40px));max-width:calc(100% - 32px);background:#2b313b;border-left:4px solid var(--e);border-radius:10px;padding:12px 16px;box-shadow:0 6px 24px #0008;transition:transform .25s;z-index:40}
@@ -80,7 +80,8 @@ input[type=text],input[type=password]{width:100%;min-height:46px;padding:10px 12
 <header><h1>Luz</h1><nav><a href="#settings" class="bt" id="aSet">Settings</a><button type="button" id="bOta">Subir firmware</button></nav></header>
 <input type="file" id="bin" accept=".bin,application/octet-stream" hidden>
 <main id="vPrin">
-<div class="seg" role="tablist" aria-label="Modo"><button type="button" role="tab" id="mTrab" data-m="trabajo">Trabajo</button><button type="button" role="tab" id="mLibre" data-m="libre">Libre</button></div>
+<div class="seg" role="tablist" aria-label="Modo"><button type="button" role="tab" id="mTrab" data-m="trabajo">Oficina</button><button type="button" role="tab" id="mLibre" data-m="libre">Manual</button></div>
+<section id="vMan" hidden><p class="nota" style="margin:0" id="manNota"></p><div class="btns"><button type="button" class="pri" id="bMan"></button></div></section>
 <div class="sws">
  <label id="lJuntas">Luces juntas<input type="checkbox" class="sw" id="juntas"></label>
  <label>Encendido<input type="checkbox" class="sw" id="enc"></label>
@@ -96,11 +97,12 @@ input[type=text],input[type=password]{width:100%;min-height:46px;padding:10px 12
 </section>
 </div>
 <div id="vTrab">
-<div class="ofi">
- <button type="button" id="oLibre" data-e="libre"><i style="background:#fff"></i>Libre</button>
- <button type="button" id="oJunta" data-e="en_junta"><i style="background:#f22"></i>En junta</button>
-</div>
-<p id="ofiEst"></p>
+<section>
+ <h2 id="ofGen">Consultando…</h2>
+ <div id="ofUsu"></div>
+ <p class="nota">La luz la controla la aplicación de escritorio de cada persona.</p>
+ <div class="btns"><button type="button" id="bEntrar" hidden>Entrar con la clave</button></div>
+</section>
 </div>
 </main>
 
@@ -127,7 +129,15 @@ input[type=text],input[type=password]{width:100%;min-height:46px;padding:10px 12
 </section>
 </main>
 
-<div id="ota" hidden role="dialog" aria-modal="true" aria-labelledby="otaT"><div>
+<div id="dlg" class="capa" hidden role="dialog" aria-modal="true" aria-labelledby="dT"><div>
+ <h2 id="dT">Clave del dispositivo</h2>
+ <p class="nota" id="dNota" style="margin:0 0 12px"></p>
+ <form id="fClave"><input type="password" id="dClave" autocomplete="current-password" maxlength="64" aria-label="Clave" required>
+ <p id="dErr" class="nota" style="color:var(--e)"></p>
+ <div class="btns"><button type="button" id="dNo">Cancelar</button><button class="pri">Aceptar</button></div></form>
+</div></div>
+
+<div id="ota" class="capa" hidden role="dialog" aria-modal="true" aria-labelledby="otaT"><div>
  <h2 id="otaT">Subir firmware</h2>
  <p class="nota" id="otaArch" style="margin:0;word-break:break-all"></p>
  <div class="barra"><i id="barra"></i></div>
@@ -138,7 +148,7 @@ input[type=text],input[type=password]{width:100%;min-height:46px;padding:10px 12
 <div id="toast" role="status" aria-live="polite"></div>
 
 <script>
-const KEY="__API_KEY__";
+let KEY=null;try{KEY=localStorage.getItem("luz_clave")}catch(e){}
 const $=s=>document.querySelector(s),T=(s,t)=>$(s).textContent=t;
 let gen=0,ultimo=0,arrastrando=false,consultando=false,enOta=false,toqueEnc=0,enSet=false;
 let tT;
@@ -147,18 +157,38 @@ async function fetchT(url,opt={},ms=5000){
  const ac=new AbortController(),t=setTimeout(()=>ac.abort(),ms);
  try{return await fetch(url,Object.assign({cache:"no-store",signal:ac.signal},opt))}finally{clearTimeout(t)}
 }
-async function getJ(url,ms){const r=await fetchT(url,{},ms);if(!r.ok)throw new Error("Error "+r.status);return r.json()}
+async function getJ(url,ms,conClave){const r=await fetchT(url,conClave?{headers:{"X-API-Key":KEY||""}}:{},ms);if(!r.ok)throw new Error("Error "+r.status);return r.json()}
 async function msgError(r){
  let t="";try{t=await r.text();const j=JSON.parse(t);t=j.error||t}catch(e){}
- return r.status===401?"La API key fue rechazada (401)":r.status===413?"Datos demasiado grandes":"Error "+r.status+(t?": "+t:"");
+ return r.status===413?"Datos demasiado grandes":"Error "+r.status+(t?": "+t:"");
 }
-async function post(url,body){
+async function post(url,body,metodo){
+ if(!KEY&&!await pedirClave())throw new Error("Hace falta la clave del dispositivo");
  gen++;let r;
- try{r=await fetchT(url,{method:"POST",headers:{"Content-Type":"application/json","X-API-Key":KEY},body:JSON.stringify(body)},8000)}
+ try{r=await fetchT(url,{method:metodo||"POST",headers:{"Content-Type":"application/json","X-API-Key":KEY},body:JSON.stringify(body)},8000)}
  catch(e){throw new Error("Sin conexión con el equipo")}
  finally{gen++}
+ if(r.status===401||r.status===403){KEY=null;guardar("luz_clave","")}
  if(!r.ok)throw new Error(await msgError(r));
  return r.json().catch(()=>null);
+}
+/* ---- Clave del dispositivo: la define quien llega primero; después hay que conocerla ---- */
+function pedirClave(){
+ return new Promise(async ok=>{
+  let nueva=false;try{nueva=!(await getJ("/api/v1/info",4000)).reclamado}catch(e){}
+  const d=$("#dlg");$("#dNota").textContent=nueva?"Este dispositivo aún no tiene clave. Elige una (8 a 64 caracteres) y compártela con tu equipo: la usarán también en la aplicación.":"Escribe la clave del dispositivo.";
+  $("#dClave").value="";$("#dErr").textContent="";d.hidden=false;$("#dClave").focus();
+  const fin=v=>{d.hidden=true;ok(v)};
+  $("#dNo").onclick=()=>fin(false);
+  $("#fClave").onsubmit=async e=>{
+   e.preventDefault();const c=$("#dClave").value;
+   try{
+    if(nueva){const r=await fetchT("/api/v1/clave",{method:"POST",body:JSON.stringify({nueva:c})});if(!r.ok)throw new Error(await msgError(r))}
+    else{const r=await fetchT("/api/v1/instantanea",{headers:{"X-API-Key":c}});if(!r.ok)throw new Error(await msgError(r))}
+    KEY=c;guardar("luz_clave",c);fin(true);
+   }catch(x){$("#dErr").textContent=x.message}
+  };
+ });
 }
 function guardar(k,v){try{localStorage.setItem(k,v)}catch(e){}}
 function leer(k){try{return localStorage.getItem(k)}catch(e){return null}}
@@ -191,28 +221,37 @@ async function bombear(){
 }
 function respuesta(s){
  if(typeof s.encendido==="boolean"&&!cola.has("enc")&&Date.now()-toqueEnc>1500)$("#enc").checked=s.encendido;
- pintarOficina(s);
  if(!cola.size)pintarAnim(s);
 }
-// Estado de oficina a partir del Estado: ambas blancas → libre; ambas rojas → en_junta
-function oficinaDe(s){
- const t=(s&&s.tiras)||[],ok=f=>t.length>=2&&t.slice(0,2).every(x=>x&&(!x.efecto||x.efecto==="solido")&&Array.isArray(x.color)&&f(x.color));
- if(ok(([r,g,b])=>r>0&&r===g&&g===b))return"libre";
- if(ok(([r,g,b])=>r>0&&!g&&!b))return"en_junta";
- return null;
+/* ---- Oficina: usuarios y estado general ---- */
+const EST={libre:"Libre",en_junta:"En junta",desconocido:"Desconocido",desconectado:"Desconectado"};
+let manual=false;
+async function cargarOficina(){
+ const L=$("#ofUsu");$("#bEntrar").hidden=!!KEY;
+ if(!KEY){T("#ofGen","Oficina");L.textContent="";return}
+ try{
+  const i=await getJ("/api/v1/instantanea",4000,true),g=i.general;
+  T("#ofGen",{sin_usuarios:"Nadie conectado",desconocido:"Disponibilidad sin confirmar",libre:"Todos libres",individual:"1 persona en junta",multiple:g.en_junta+" personas en junta"}[g.estado]||"");
+  pintarManual(g.manual);L.textContent="";
+  i.usuarios.forEach(u=>{
+   const f=document.createElement("div"),c=document.createElement("i"),n=document.createElement("span"),e=document.createElement("small");
+   c.style.background=u.color;n.textContent=u.nombre;e.textContent=EST[u.estado]||u.estado;f.append(c,n,e);
+   if(u.estado==="desconectado"){const b=document.createElement("button");b.type="button";b.textContent="Eliminar";
+    b.onclick=async()=>{if(!confirm("¿Eliminar a "+u.nombre+"? Tendrá que registrarse de nuevo."))return;try{await post("/api/v1/usuarios/"+u.id,undefined,"DELETE");cargarOficina()}catch(x){toast(x.message)}};f.append(b)}
+   L.append(f)});
+  if(!i.usuarios.length)L.textContent="Todavía no hay personas registradas.";
+ }catch(e){
+  // Clave cambiada o borrada: dejar de usarla y pedirla de nuevo.
+  if(/ 40[13]$/.test(e.message)){KEY=null;guardar("luz_clave","");$("#bEntrar").hidden=false;L.textContent="";T("#ofGen","Oficina")}
+  else T("#ofGen","No se pudo consultar")}
 }
-function pintarOficina(s){
- const ap=s.encendido===false,e=ap?null:oficinaDe(s);
- $("#oLibre").classList.toggle("act",e==="libre");$("#oJunta").classList.toggle("act",e==="en_junta");
- $("#oLibre").setAttribute("aria-pressed",e==="libre");$("#oJunta").setAttribute("aria-pressed",e==="en_junta");
- T("#ofiEst",ap?"Apagado":e?"":"Ninguno de los dos (color personalizado)");
+$("#bEntrar").onclick=async()=>{if(await pedirClave())cargarOficina()};
+function pintarManual(m){
+ manual=m;
+ T("#manNota",m?"Modo manual activo: la luz no muestra el estado de la oficina. Vuelve sola al modo automático en 10 minutos como máximo.":"La luz muestra el estado de la oficina. Para probar colores y efectos, activa el modo manual (dura 10 minutos).");
+ T("#bMan",m?"Volver al modo automático":"Activar modo manual");mostrar();
 }
-document.querySelectorAll(".ofi button").forEach(b=>b.onclick=()=>{
- const e=b.dataset.e;
- document.querySelectorAll(".ofi button").forEach(x=>x.classList.toggle("act",x===b));T("#ofiEst","");
- anim=null;pintarAnim();
- ultimo=Date.now();encolar("ofi",()=>["/api/oficina",{estado:e}]);
-});
+$("#bMan").onclick=async()=>{try{await post("/api/v1/manual",{minutos:manual?0:10});pintarManual(!manual);consultar()}catch(e){toast(e.message)}};
 // Tocar la rueda o la intensidad vuelve a color sólido: ninguna animación queda activa
 const enviarColor=d=>{anim=null;pintarAnim();encolar("c"+d,()=>["/api/color",{tira:d,rgb:rgbDe(ctl[d]),brillo:255}])};
 
@@ -313,11 +352,11 @@ let modo=leer("luz_modo")==="libre"?"libre":"trabajo";
 if(leer("luz_modo")==="oficina")guardar("luz_modo","trabajo");
 function mostrar(){
  const o=modo==="trabajo",j=$("#juntas").checked;
- $("#vLibre").hidden=$("#lJuntas").hidden=o;$("#vTrab").hidden=!o;
+ $("#vLibre").hidden=$(".sws").hidden=o||!manual;$("#vMan").hidden=o;$("#vTrab").hidden=!o;
  $("#mLibre").setAttribute("aria-selected",!o);$("#mTrab").setAttribute("aria-selected",o);
  $("#bJuntas").hidden=!j;$("#bSep").hidden=j;pintarTodo();
 }
-document.querySelectorAll(".seg button").forEach(b=>b.onclick=()=>{modo=b.dataset.m;guardar("luz_modo",modo);mostrar()});
+document.querySelectorAll(".seg button").forEach(b=>b.onclick=()=>{modo=b.dataset.m;guardar("luz_modo",modo);mostrar();consultar()});
 $("#juntas").checked=leer("luz_juntas")!=="0";
 $("#juntas").onchange=e=>{
  const j=e.target.checked;guardar("luz_juntas",j?"1":"0");
@@ -331,12 +370,13 @@ window.addEventListener("resize",pintarTodo);
 async function consultar(){
  const quieto=()=>!arrastrando&&!cola.size&&!ocupado&&Date.now()-ultimo>1500;
  if(enOta||enSet||consultando||document.hidden||!quieto())return;
+ cargarOficina();if(modo==="trabajo"||!manual)return;
  consultando=true;const g=gen;
  try{
   const s=await getJ("/api/estado",3000);
   if(g!==gen||!quieto())return;
   if(typeof s.encendido==="boolean"&&Date.now()-toqueEnc>1500)$("#enc").checked=s.encendido;
-  pintarOficina(s);pintarAnim(s);
+  pintarAnim(s);
   const t=s.tiras||[];
   if(anim&&t[0]&&typeof t[0].velocidad==="number"){vel.value=t[0].velocidad;T("#velV",vel.value)}
   [0,1].forEach(i=>{if(t[i])desdeRgb(ctl[i],t[i].color)});
@@ -363,8 +403,9 @@ async function cargarInfo(){
  }catch(e){L.textContent="";fila("Estado","No se pudo leer la información.")}
 }
 $("#bRedes").onclick=async()=>{
+ if(!KEY&&!await pedirClave())return;
  const b=$("#bRedes"),L=$("#redes");b.disabled=true;T("#bRedes","Buscando…");L.textContent="";
- try{const r=await getJ("/api/wifi/redes",20000);
+ try{const r=await getJ("/api/wifi/redes",20000,true);
   if(!r.length)L.textContent="No se encontraron redes de 2.4 GHz.";
   r.forEach(n=>{const x=document.createElement("button");x.type="button";
    const bars=n.rssi>-55?"▂▄▆█":n.rssi>-67?"▂▄▆":n.rssi>-78?"▂▄":"▂";
@@ -384,7 +425,7 @@ $("#bOta").onclick=()=>$("#bin").click();
 $("#otaX").onclick=()=>{if(!enOta)$("#ota").hidden=true};
 $("#bin").onchange=async()=>{
  const f=$("#bin").files[0];$("#bin").value="";
- if(!f)return;
+ if(!f||(!KEY&&!await pedirClave()))return;
  if(!/\.bin$/i.test(f.name))return toast("El archivo debe terminar en .bin");
  try{const h=new Uint8Array(await f.slice(0,1).arrayBuffer());if(h[0]!==0xE9)return toast("El archivo no parece un firmware de ESP32")}catch(e){return toast("No se pudo leer el archivo")}
  $("#ota").hidden=false;T("#otaArch",f.name+" · "+(f.size/1024).toFixed(0)+" KB");
@@ -397,7 +438,7 @@ $("#bin").onchange=async()=>{
  const fin=m=>{enOta=false;$("#otaX").disabled=false;barra(0);T("#otaMsg",m)};
  x.onload=()=>{
   if(x.status>=200&&x.status<300){barra(100);esperarReinicio()}
-  else fin(x.status===401?"La API key fue rechazada (401).":"La actualización falló (error "+x.status+").");
+  else fin(x.status===401?"La clave fue rechazada.":"La actualización falló (error "+x.status+").");
  };
  x.onerror=()=>{if(enviado)esperarReinicio();else fin("Se perdió la conexión durante la subida.")};
  x.send(f);
@@ -428,7 +469,7 @@ $("#aSet").onclick=()=>{desdePrin=true};
 $("#bVolver").onclick=()=>{if(desdePrin)history.back();else{history.replaceState(null,"",location.pathname+location.search);ruta()}};
 window.addEventListener("hashchange",ruta);
 
-mostrar();ruta();consultar();
+pintarManual(false);ruta();consultar();
 setInterval(consultar,3000);
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)consultar()});
 </script>

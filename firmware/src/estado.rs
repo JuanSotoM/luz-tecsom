@@ -1,4 +1,4 @@
-//! Tipos compartidos entre módulos. CONTRATO: no cambiar sin coordinar (ver docs/TAREA.md §3).
+//! Tipos compartidos entre módulos. Lo que muestran las tiras en cada momento.
 //! Sin dependencias de ESP-IDF: se compila también en el host (host-tests/).
 use serde::{Deserialize, Serialize};
 

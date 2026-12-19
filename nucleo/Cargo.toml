@@ -1,0 +1,21 @@
+[package]
+name = "luz-nucleo"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+publish = false
+description = "Protocolo y lógica de estado de Luzly, sin E/S: lo comparten el firmware y la app"
+
+[features]
+# Lógica autoritativa del servidor. La usan el firmware y las pruebas; el binario de
+# escritorio se compila SIN esta característica (solo necesita los tipos del protocolo).
+servidor = ["dep:sha2"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = { version = "0.10", default-features = false, optional = true }
+
+[[test]]
+name = "servidor"
+required-features = ["servidor"]

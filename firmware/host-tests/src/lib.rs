@@ -5,3 +5,5 @@ pub mod estado;
 pub mod efectos;
 #[path = "../../src/codificacion.rs"]
 pub mod codificacion;
+#[path = "../../src/luz.rs"]
+pub mod luz;

@@ -1,17 +1,15 @@
-//! Servidor HTTP: página embebida y API JSON.
+//! Servidor HTTP: página embebida, API JSON y WebSocket de los clientes de escritorio.
 //!
-//! - Los GET son públicos. Todo POST exige la key fija [`API_KEY`], en `X-API-Key: <key>`
-//!   o en `Authorization: Bearer <key>`; si falta o no coincide → 401.
-//! - La página (`GET /`) se sirve con el marcador `__API_KEY__` ya reemplazado por la key.
+//! - `/api/v1/…` es el API del servidor central (`docs/protocolo.md`); la lógica vive en
+//!   `centro.rs` y `luz_nucleo`.
+//! - El resto de `/api/…` es la administración del equipo (Wi-Fi, OTA) y el control manual
+//!   de la luz, que solo funciona con el modo manual activado.
+//! - Todo POST y DELETE exige la clave del dispositivo, en `X-API-Key: <clave>` o en
+//!   `Authorization: Bearer <clave>`.
 //! - La documentación del API vive en `docs/API.md` (única fuente): se incrusta al compilar y
 //!   se sirve en `GET /api` (HTML) y `GET /api.md` (Markdown). Al tocar una ruta, actualízala.
 //! - Cuerpos JSON de hasta [`MAX_CUERPO`] bytes (salvo `/api/ota`).
-//! - Errores: 400 (JSON o valores inválidos), 401 (sin autenticación), 413 (cuerpo grande),
-//!   500, siempre con `{"error": "..."}`.
-//! - Las rutas que cambian el estado escriben en `EstadoCompartido` y responden con el
-//!   `Estado` completo; el hilo de efectos lo lee y el hilo de `config` lo persiste.
-use std::sync::Mutex;
-
+//! - Errores: siempre `{"codigo": "...", "error": "..."}`.
 use anyhow::Result;
 use esp_idf_svc::http::Method;
 use esp_idf_svc::http::server::{Configuration, EspHttpConnection, EspHttpServer, Request};
@@ -21,7 +19,9 @@ use log::{info, warn};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+use luz_nucleo::protocolo::{self, Codigo, ErrorApi, Info, MAX_CONEXIONES, MAX_USUARIOS, Registro};
 
+use crate::centro::CentroCompartido;
 use crate::config::{ConfigCompartida, bloquear};
 use crate::estado::{Efecto, Estado, EstadoCompartido, NUM_TIRAS, Rgb};
 use crate::ota;
@@ -37,95 +37,71 @@ const API_HTML: &str = include_str!("web/api.html");
 /// Marcador de `web/api.html` que se reemplaza por el Markdown (escapado para HTML).
 const MARCADOR_API_MD: &str = "__API_MD__";
 
-/// Única API key, fija en el firmware. Para cambiarla: editar esta línea y recompilar (y
-/// flashear o subir por OTA). La página la recibe en `GET /` (marcador `__API_KEY__`).
-pub const API_KEY: &str = "luz-c7ae22622d55e8a2";
-/// Marcador del HTML que se reemplaza por [`API_KEY`] al arrancar.
-const MARCADOR_API_KEY: &str = "__API_KEY__";
-const ERROR_KEY: &str = "falta o es incorrecta la API key";
-
 /// Lo que necesitan los handlers. Todo es `Clone + Send`.
 #[derive(Clone)]
 pub struct Contexto {
     pub estado: EstadoCompartido,
     pub config: ConfigCompartida,
     pub wifi: Wifi,
+    pub centro: CentroCompartido,
 }
 
 type Req<'a, 'b> = Request<&'a mut EspHttpConnection<'b>>;
 
-/// Error de la API: código HTTP + mensaje para `{"error": ...}`.
-#[derive(Debug)]
-pub struct ErrorApi {
-    pub status: u16,
-    pub mensaje: String,
+fn invalido(mensaje: impl Into<String>) -> ErrorApi {
+    ErrorApi::new(Codigo::Invalido, mensaje)
 }
 
-impl ErrorApi {
-    fn new(status: u16, mensaje: impl Into<String>) -> Self {
-        Self { status, mensaje: mensaje.into() }
-    }
-    fn invalido(mensaje: impl Into<String>) -> Self {
-        Self::new(400, mensaje)
-    }
+fn interno(e: impl std::fmt::Debug + std::fmt::Display) -> ErrorApi {
+    warn!("web: error interno: {e:?}");
+    ErrorApi::new(Codigo::Interno, e.to_string())
 }
 
-impl From<anyhow::Error> for ErrorApi {
-    fn from(e: anyhow::Error) -> Self {
-        warn!("web: error interno: {e:?}");
-        Self::new(500, format!("{e}"))
-    }
-}
+/// Cabecera común: los sockets HTTP se sueltan enseguida, para no quitarle el sitio a los
+/// WebSocket cuando hay muchos clientes.
+const CERRAR: (&str, &str) = ("Connection", "close");
+const HTML: [(&str, &str); 3] =
+    [("Content-Type", "text/html; charset=utf-8"), ("Cache-Control", "no-cache"), CERRAR];
 
 /// Arranca el servidor en el puerto 80 y registra las rutas. Hay que conservar el valor
 /// devuelto (si se suelta, el servidor se detiene).
 pub fn iniciar(ctx: Contexto) -> Result<EspHttpServer<'static>> {
-    // 16 rutas registradas: margen para crecer sin que `fn_handler` falle al arrancar.
+    // 23 rutas registradas: margen para crecer sin que `fn_handler` falle al arrancar.
     let conf = Configuration {
         stack_size: 10240,
-        max_uri_handlers: 24,
-        max_open_sockets: 5,
+        max_uri_handlers: 28,
+        // Los WebSocket más tres para HTTP (página, registro, OTA). Con todo ocupado se
+        // cierra el socket más inactivo.
+        max_open_sockets: MAX_CONEXIONES + 3,
         lru_purge_enable: true,
+        uri_match_wildcard: true,
         ..Default::default()
     };
     let mut srv = EspHttpServer::new(&conf)?;
 
-    // La página con la key ya puesta: se calcula una sola vez, aquí.
-    if !INDEX_HTML.contains(MARCADOR_API_KEY) {
-        warn!("web: index.html no contiene {MARCADOR_API_KEY}; la página no podrá hacer POST");
-    }
-    let pagina = INDEX_HTML.replace(MARCADOR_API_KEY, API_KEY);
-    srv.fn_handler("/", Method::Get, move |req| -> Result<()> {
-        let mut resp = req.into_response(
-            200,
-            Some("OK"),
-            &[("Content-Type", "text/html; charset=utf-8"), ("Cache-Control", "no-cache")],
-        )?;
-        resp.write_all(pagina.as_bytes())?;
+    srv.fn_handler("/", Method::Get, |req| -> Result<()> {
+        req.into_response(200, Some("OK"), &HTML)?.write_all(INDEX_HTML.as_bytes())?;
         Ok(())
     })?;
 
-    // Documentación: docs/API.md con la key real en lugar de `__API_KEY__`.
-    let doc_md = API_MD.replace(MARCADOR_API_KEY, API_KEY);
-    let doc_html = API_HTML.replace(MARCADOR_API_MD, &escapar_html(&doc_md));
-    srv.fn_handler("/api", Method::Get, move |req| -> Result<()> {
-        let mut resp = req.into_response(
-            200,
-            Some("OK"),
-            &[("Content-Type", "text/html; charset=utf-8"), ("Cache-Control", "no-cache")],
-        )?;
-        resp.write_all(doc_html.as_bytes())?;
+    // Todo sale directo de la flash: no se guardan copias en RAM.
+    srv.fn_handler("/api", Method::Get, |req| -> Result<()> {
+        let (antes, despues) = API_HTML.split_once(MARCADOR_API_MD).unwrap_or((API_HTML, ""));
+        let mut resp = req.into_response(200, Some("OK"), &HTML)?;
+        resp.write_all(antes.as_bytes())?;
+        for linea in API_MD.split_inclusive('\n') {
+            resp.write_all(escapar_html(linea).as_bytes())?;
+        }
+        resp.write_all(despues.as_bytes())?;
         Ok(())
     })?;
-    srv.fn_handler("/api.md", Method::Get, move |req| -> Result<()> {
-        let mut resp = req.into_response(
-            200,
-            Some("OK"),
-            &[("Content-Type", "text/markdown; charset=utf-8"), ("Cache-Control", "no-cache")],
-        )?;
-        resp.write_all(doc_md.as_bytes())?;
+    srv.fn_handler("/api.md", Method::Get, |req| -> Result<()> {
+        let tipo = [("Content-Type", "text/markdown; charset=utf-8"), ("Cache-Control", "no-cache"), CERRAR];
+        req.into_response(200, Some("OK"), &tipo)?.write_all(API_MD.as_bytes())?;
         Ok(())
     })?;
+
+    registrar_v1(&mut srv, &ctx)?;
 
     {
         let ctx = ctx.clone();
@@ -162,20 +138,21 @@ pub fn iniciar(ctx: Contexto) -> Result<EspHttpServer<'static>> {
     {
         let ctx = ctx.clone();
         srv.fn_handler("/api/wifi/redes", Method::Get, move |req| -> Result<()> {
-            match ctx.wifi.escanear() {
+            // Con clave: escanear ocupa el servidor varios segundos.
+            match autenticar(&ctx, &req).and_then(|_| ctx.wifi.escanear().map_err(interno)) {
                 Ok(redes) => responder_json(req, 200, &redes),
-                Err(e) => responder_json(req, 500, &json!({ "error": format!("{e}") })),
+                Err(e) => responder_error(req, e),
             }
         })?;
     }
 
-    post_json(&mut srv, "/api/encender", &ctx, |ctx, p: PetEncender| {
-        Ok(modificar(&ctx.estado, |e| e.encendido = p.encendido))
+    post_manual(&mut srv, "/api/encender", &ctx, |ctx, p: PetEncender| {
+        ctx.centro.modificar_manual(|e| e.encendido = p.encendido)
     })?;
 
-    post_json(&mut srv, "/api/color", &ctx, |ctx, p: PetColor| {
+    post_manual(&mut srv, "/api/color", &ctx, |ctx, p: PetColor| {
         let tiras = p.tira.indices()?;
-        Ok(modificar(&ctx.estado, |e| {
+        ctx.centro.modificar_manual(|e| {
             for i in tiras.iter().copied() {
                 e.tiras[i].efecto = Efecto::Solido;
                 e.tiras[i].color = p.rgb;
@@ -184,17 +161,17 @@ pub fn iniciar(ctx: Contexto) -> Result<EspHttpServer<'static>> {
                 e.brillo = b;
             }
             e.encendido = true; // aplicar un color enciende la luz
-        }))
+        })
     })?;
 
-    post_json(&mut srv, "/api/efecto", &ctx, |ctx, p: PetEfecto| {
+    post_manual(&mut srv, "/api/efecto", &ctx, |ctx, p: PetEfecto| {
         let tiras = p.tira.indices()?;
         if let Some(v) = p.velocidad {
             if v > 100 {
-                return Err(ErrorApi::invalido("velocidad debe estar entre 0 y 100"));
+                return Err(invalido("velocidad debe estar entre 0 y 100"));
             }
         }
-        Ok(modificar(&ctx.estado, |e| {
+        ctx.centro.modificar_manual(|e| {
             for i in tiras.iter().copied() {
                 e.tiras[i].efecto = p.nombre;
                 if let Some(v) = p.velocidad {
@@ -205,33 +182,33 @@ pub fn iniciar(ctx: Contexto) -> Result<EspHttpServer<'static>> {
                 }
             }
             e.encendido = true; // aplicar un efecto enciende la luz
-        }))
+        })
     })?;
 
     post_json(&mut srv, "/api/brillo", &ctx, |ctx, p: PetBrillo| {
-        Ok(modificar(&ctx.estado, |e| e.brillo = p.brillo))
+        Ok(ctx.centro.fijar_brillo(p.brillo))
     })?;
 
-    post_json(&mut srv, "/api/oficina", &ctx, |ctx, p: PetOficina| {
+    post_manual(&mut srv, "/api/oficina", &ctx, |ctx, p: PetOficina| {
         let color: Rgb = match p.estado.as_str() {
             "libre" => [255, 255, 255], // el motor limita el blanco a 0xA7
             "en_junta" => [255, 0, 0],
-            _ => return Err(ErrorApi::invalido("estado debe ser \"libre\" o \"en_junta\"")),
+            _ => return Err(invalido("estado debe ser \"libre\" o \"en_junta\"")),
         };
-        Ok(modificar(&ctx.estado, |e| {
+        ctx.centro.modificar_manual(|e| {
             for t in e.tiras.iter_mut() {
                 t.efecto = Efecto::Solido;
                 t.color = color;
             }
             e.brillo = 255;
             e.encendido = true;
-        }))
+        })
     })?;
 
     {
         let ctx = ctx.clone();
         srv.fn_handler("/api/wifi", Method::Post, move |mut req| -> Result<()> {
-            let p: PetWifi = match autenticar(&req).and_then(|_| leer_json(&mut req)) {
+            let p: PetWifi = match autenticar(&ctx, &req).and_then(|_| leer_json(&mut req)) {
                 Ok(p) => p,
                 Err(e) => return responder_error(req, e),
             };
@@ -240,7 +217,7 @@ pub fn iniciar(ctx: Contexto) -> Result<EspHttpServer<'static>> {
                 return responder_error(req, e);
             }
             if let Err(e) = bloquear(&ctx.config).guardar_wifi(&ssid, &p.clave) {
-                return responder_error(req, e.into());
+                return responder_error(req, interno(e));
             }
             responder_json(req, 200, &json!({ "ok": true, "mensaje": "reconectando" }))?;
             // Después de responder: el supervisor puede cortar la conexión actual.
@@ -250,15 +227,22 @@ pub fn iniciar(ctx: Contexto) -> Result<EspHttpServer<'static>> {
         })?;
     }
 
-    srv.fn_handler("/api/ota", Method::Post, |req| -> Result<()> {
-        if let Err(e) = autenticar(&req) {
+    let c = ctx.clone();
+    srv.fn_handler("/api/ota", Method::Post, move |req| -> Result<()> {
+        if let Err(e) = autenticar(&c, &req) {
             return responder_error(req, e);
         }
-        ota::recibir(req)
+        // Si sale bien, el equipo se reinicia: que no se pierda nada ya confirmado.
+        c.centro.guardar();
+        c.centro.pausar_vencimiento(true);
+        let r = ota::recibir(req);
+        c.centro.pausar_vencimiento(false);
+        r
     })?;
 
-    srv.fn_handler("/api/reiniciar", Method::Post, |req| -> Result<()> {
-        if let Err(e) = autenticar(&req) {
+    let c = ctx.clone();
+    srv.fn_handler("/api/reiniciar", Method::Post, move |req| -> Result<()> {
+        if let Err(e) = autenticar(&c, &req) {
             return responder_error(req, e);
         }
         responder_json(
@@ -266,6 +250,7 @@ pub fn iniciar(ctx: Contexto) -> Result<EspHttpServer<'static>> {
             200,
             &json!({ "ok": true, "reinicio_ms": ota::RETARDO_REINICIO.as_millis() as u64 }),
         )?;
+        c.centro.guardar();
         ota::reiniciar_en(ota::RETARDO_REINICIO);
         Ok(())
     })?;
@@ -290,7 +275,7 @@ impl Tira {
         match self {
             Tira::Indice(i) if *i < NUM_TIRAS => Ok(vec![*i]),
             Tira::Nombre(s) if s == "todas" => Ok((0..NUM_TIRAS).collect()),
-            _ => Err(ErrorApi::invalido(format!(
+            _ => Err(invalido(format!(
                 "tira debe ser 0..{} o \"todas\"",
                 NUM_TIRAS - 1
             ))),
@@ -337,24 +322,52 @@ struct PetWifi {
 
 fn validar_wifi(ssid: &str, clave: &str) -> Result<(), ErrorApi> {
     if ssid.len() > 32 {
-        return Err(ErrorApi::invalido("el SSID no puede tener más de 32 bytes"));
+        return Err(invalido("el SSID no puede tener más de 32 bytes"));
     }
     if !clave.is_empty() && !(8..=63).contains(&clave.len()) {
-        return Err(ErrorApi::invalido("la clave Wi-Fi debe tener entre 8 y 63 caracteres (o ir vacía si la red es abierta)"));
+        return Err(invalido("la clave Wi-Fi debe tener entre 8 y 63 caracteres (o ir vacía si la red es abierta)"));
     }
     Ok(())
 }
 
-/// Registra un POST con API key, lectura de cuerpo (≤ 2 KB) y JSON. `f` devuelve el
-/// estado que se responde con 200.
+/// Registra un POST con clave, lectura de cuerpo (≤ 2 KB) y JSON. `f` devuelve el estado que
+/// se responde con 200.
 fn post_json<T, F>(srv: &mut EspHttpServer<'static>, uri: &str, ctx: &Contexto, f: F) -> Result<()>
+where
+    T: DeserializeOwned,
+    F: Fn(&Contexto, T) -> Result<Estado, ErrorApi> + Send + 'static,
+{
+    post_si(srv, uri, ctx, |_| Ok(()), f)
+}
+
+/// Como [`post_json`], pero solo en modo manual. Se comprueba antes que la clave a propósito:
+/// las aplicaciones antiguas llaman a estas rutas con la key anterior, y contar esos intentos
+/// como fallidos bloquearía los registros legítimos.
+fn post_manual<T, F>(srv: &mut EspHttpServer<'static>, uri: &str, ctx: &Contexto, f: F) -> Result<()>
+where
+    T: DeserializeOwned,
+    F: Fn(&Contexto, T) -> Result<Estado, ErrorApi> + Send + 'static,
+{
+    post_si(srv, uri, ctx, |ctx| ctx.centro.exigir_manual(), f)
+}
+
+fn post_si<T, F>(
+    srv: &mut EspHttpServer<'static>,
+    uri: &str,
+    ctx: &Contexto,
+    previo: fn(&Contexto) -> Result<(), ErrorApi>,
+    f: F,
+) -> Result<()>
 where
     T: DeserializeOwned,
     F: Fn(&Contexto, T) -> Result<Estado, ErrorApi> + Send + 'static,
 {
     let ctx = ctx.clone();
     srv.fn_handler(uri, Method::Post, move |mut req| -> Result<()> {
-        let r = autenticar(&req).and_then(|_| leer_json::<T>(&mut req)).and_then(|p| f(&ctx, p));
+        let r = previo(&ctx)
+            .and_then(|_| autenticar(&ctx, &req))
+            .and_then(|_| leer_json::<T>(&mut req))
+            .and_then(|p| f(&ctx, p));
         match r {
             Ok(estado) => responder_json(req, 200, &estado),
             Err(e) => responder_error(req, e),
@@ -363,41 +376,125 @@ where
     Ok(())
 }
 
-/// Aplica `cambio` al estado compartido y devuelve una copia del resultado.
-fn modificar(estado: &Mutex<Estado>, cambio: impl FnOnce(&mut Estado)) -> Estado {
-    let mut e = bloquear(estado);
-    cambio(&mut e);
-    e.clone()
+// ---------------------------------------------------------------------------
+// API v1: servidor central (docs/protocolo.md)
+
+#[derive(Deserialize)]
+struct PetClave {
+    actual: Option<String>,
+    nueva: String,
+}
+
+#[derive(Deserialize)]
+struct PetManual {
+    minutos: u32,
+}
+
+fn registrar_v1(srv: &mut EspHttpServer<'static>, ctx: &Contexto) -> Result<()> {
+    let c = ctx.centro.clone();
+    srv.ws_handler(protocolo::RUTA_WS, None, move |ws| c.atender_ws(ws))?;
+
+    let c = ctx.clone();
+    srv.fn_handler(protocolo::RUTA_INFO, Method::Get, move |req| -> Result<()> {
+        responder_json(req, 200, &info_v1(&c))
+    })?;
+
+    let c = ctx.clone();
+    srv.fn_handler(protocolo::RUTA_INSTANTANEA, Method::Get, move |req| -> Result<()> {
+        match autenticar_lectura(&c, &req) {
+            Ok(()) => responder_json(req, 200, &c.centro.instantanea()),
+            Err(e) => responder_error(req, e),
+        }
+    })?;
+
+    // Sin `autenticar`: el registro trae la clave en el cuerpo y la valida el núcleo.
+    let c = ctx.clone();
+    srv.fn_handler(protocolo::RUTA_USUARIOS, Method::Post, move |mut req| -> Result<()> {
+        match leer_json::<Registro>(&mut req).and_then(|r| c.centro.registrar(&r)) {
+            Ok(()) => responder_json(req, 200, &json!({ "ok": true })),
+            Err(e) => responder_error(req, e),
+        }
+    })?;
+
+    let c = ctx.clone();
+    srv.fn_handler("/api/v1/usuarios/*", Method::Delete, move |req| -> Result<()> {
+        let id = req.uri().rsplit('/').next().unwrap_or_default().to_owned();
+        match autenticar(&c, &req).and_then(|_| c.centro.eliminar(&id)) {
+            Ok(()) => responder_json(req, 200, &json!({ "ok": true })),
+            Err(e) => responder_error(req, e),
+        }
+    })?;
+
+    // Definir la clave (solo si no hay) o cambiarla (con la actual).
+    let c = ctx.clone();
+    srv.fn_handler(protocolo::RUTA_CLAVE, Method::Post, move |mut req| -> Result<()> {
+        let r = leer_json::<PetClave>(&mut req).and_then(|p| c.centro.cambiar_clave(p.actual.as_deref(), &p.nueva));
+        match r {
+            Ok(()) => responder_json(req, 200, &json!({ "ok": true })),
+            Err(e) => responder_error(req, e),
+        }
+    })?;
+
+    let c = ctx.clone();
+    srv.fn_handler(protocolo::RUTA_MANUAL, Method::Post, move |mut req| -> Result<()> {
+        let r = autenticar(&c, &req)
+            .and_then(|_| leer_json::<PetManual>(&mut req))
+            .and_then(|p| c.centro.fijar_manual(p.minutos));
+        match r {
+            Ok(()) => responder_json(req, 200, &json!({ "ok": true })),
+            Err(e) => responder_error(req, e),
+        }
+    })?;
+    Ok(())
+}
+
+fn info_v1(ctx: &Contexto) -> Info {
+    let (reclamado, usuarios, conexiones) = ctx.centro.resumen();
+    Info {
+        producto: protocolo::PRODUCTO.into(),
+        id: ctx.wifi.info().ssid_ap,
+        protocolo: protocolo::VERSION,
+        firmware: ota::VERSION.into(),
+        reclamado,
+        usuarios: usuarios as u8,
+        conexiones: conexiones as u8,
+        max_usuarios: MAX_USUARIOS as u8,
+        max_conexiones: MAX_CONEXIONES as u8,
+        uptime_s: crate::centro::ahora_ms() / 1000,
+        memoria_libre: unsafe { sys::esp_get_free_heap_size() },
+        memoria_minima: unsafe { sys::esp_get_minimum_free_heap_size() },
+    }
 }
 
 // ---------------------------------------------------------------------------
-// Autenticación: API key fija
+// Autenticación: clave del dispositivo
 
-/// 401 si la petición no trae [`API_KEY`] en `X-API-Key` o en `Authorization: Bearer`.
-fn autenticar(req: &Req<'_, '_>) -> Result<(), ErrorApi> {
-    if key_correcta(req.header("X-API-Key"), req.header("Authorization")) {
-        Ok(())
-    } else {
-        Err(ErrorApi::new(401, ERROR_KEY))
+fn credencial(req: &Req<'_, '_>) -> Option<String> {
+    let bearer = || {
+        let (esquema, valor) = req.header("Authorization")?.trim().split_once(' ')?;
+        esquema.eq_ignore_ascii_case("bearer").then_some(valor)
+    };
+    req.header("X-API-Key").or_else(bearer).map(|c| c.trim().to_owned())
+}
+
+fn autenticar(ctx: &Contexto, req: &Req<'_, '_>) -> Result<(), ErrorApi> {
+    match credencial(req) {
+        Some(clave) => ctx.centro.verificar_clave(&clave),
+        None if !ctx.centro.resumen().0 => {
+            Err(ErrorApi::new(Codigo::SinReclamar, "el dispositivo todavía no tiene clave"))
+        }
+        None => Err(ErrorApi::new(Codigo::NoAutorizado, "falta la clave del dispositivo")),
     }
 }
 
-/// ¿Alguna de las dos cabeceras trae la key? Se revisan ambas siempre (sin salida temprana).
-fn key_correcta(x_api_key: Option<&str>, authorization: Option<&str>) -> bool {
-    let por_cabecera = x_api_key.is_some_and(|k| iguales(k.trim().as_bytes(), API_KEY.as_bytes()));
-    let por_bearer = authorization
-        .and_then(|a| a.trim().split_once(' '))
-        .filter(|(esquema, _)| esquema.eq_ignore_ascii_case("bearer"))
-        .is_some_and(|(_, k)| iguales(k.trim().as_bytes(), API_KEY.as_bytes()));
-    por_cabecera | por_bearer
-}
-
-/// Comparación sin salida temprana (tiempo independiente del contenido para igual largo).
-fn iguales(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
+/// Para consultar a los usuarios basta con ser uno de ellos (`Bearer <id>:<token>`).
+fn autenticar_lectura(ctx: &Contexto, req: &Req<'_, '_>) -> Result<(), ErrorApi> {
+    if let Some((id, token)) = credencial(req).as_deref().and_then(|c| c.split_once(':')) {
+        if ctx.centro.autenticar_usuario(id, token) {
+            return Ok(());
+        }
     }
-    a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+    autenticar(ctx, req)
 }
 
 // ---------------------------------------------------------------------------
@@ -406,19 +503,19 @@ fn iguales(a: &[u8], b: &[u8]) -> bool {
 fn leer_cuerpo(req: &mut Req<'_, '_>) -> Result<Vec<u8>, ErrorApi> {
     if let Some(largo) = req.header("Content-Length").and_then(|v| v.trim().parse::<usize>().ok()) {
         if largo > MAX_CUERPO {
-            return Err(ErrorApi::new(413, format!("el cuerpo supera {MAX_CUERPO} bytes")));
+            return Err(invalido(format!("el cuerpo supera {MAX_CUERPO} bytes")));
         }
     }
     let mut buf = vec![0u8; MAX_CUERPO + 1];
     let mut n = 0;
     loop {
         if n == buf.len() {
-            return Err(ErrorApi::new(413, format!("el cuerpo supera {MAX_CUERPO} bytes")));
+            return Err(invalido(format!("el cuerpo supera {MAX_CUERPO} bytes")));
         }
         match req.read(&mut buf[n..]) {
             Ok(0) => break,
             Ok(k) => n += k,
-            Err(e) => return Err(ErrorApi::invalido(format!("error leyendo el cuerpo: {e}"))),
+            Err(e) => return Err(invalido(format!("error leyendo el cuerpo: {e}"))),
         }
     }
     buf.truncate(n);
@@ -428,9 +525,9 @@ fn leer_cuerpo(req: &mut Req<'_, '_>) -> Result<Vec<u8>, ErrorApi> {
 fn leer_json<T: DeserializeOwned>(req: &mut Req<'_, '_>) -> Result<T, ErrorApi> {
     let cuerpo = leer_cuerpo(req)?;
     if cuerpo.is_empty() {
-        return Err(ErrorApi::invalido("falta el cuerpo JSON"));
+        return Err(invalido("falta el cuerpo JSON"));
     }
-    serde_json::from_slice(&cuerpo).map_err(|e| ErrorApi::invalido(format!("JSON inválido: {e}")))
+    serde_json::from_slice(&cuerpo).map_err(|e| invalido(format!("JSON inválido: {e}")))
 }
 
 /// Escapa `&`, `<` y `>` para meter texto dentro de un elemento HTML.
@@ -452,8 +549,12 @@ fn razon(status: u16) -> &'static str {
         200 => "OK",
         400 => "Bad Request",
         401 => "Unauthorized",
+        403 => "Forbidden",
         404 => "Not Found",
-        413 => "Payload Too Large",
+        409 => "Conflict",
+        426 => "Upgrade Required",
+        429 => "Too Many Requests",
+        503 => "Service Unavailable",
         _ => "Internal Server Error",
     }
 }
@@ -463,17 +564,14 @@ fn responder_json<T: serde::Serialize + ?Sized>(req: Req<'_, '_>, status: u16, v
     let mut resp = req.into_response(
         status,
         Some(razon(status)),
-        &[("Content-Type", "application/json"), ("Cache-Control", "no-store")],
+        &[("Content-Type", "application/json"), ("Cache-Control", "no-store"), CERRAR],
     )?;
     resp.write_all(&cuerpo)?;
     Ok(())
 }
 
 fn responder_error(req: Req<'_, '_>, e: ErrorApi) -> Result<()> {
-    if e.status >= 500 {
-        warn!("web: {} {}: {}", e.status, razon(e.status), e.mensaje);
-    }
-    responder_json(req, e.status, &json!({ "error": e.mensaje }))
+    responder_json(req, e.codigo.http(), &e)
 }
 
 // ---------------------------------------------------------------------------

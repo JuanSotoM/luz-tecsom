@@ -10,5 +10,10 @@ CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
 # HTTP server
 CONFIG_HTTPD_MAX_REQ_HDR_LEN=1024
 CONFIG_HTTPD_MAX_URI_LEN=512
+# WebSocket para los clientes de escritorio (y aviso al abrirse cada conexion)
+CONFIG_HTTPD_WS_SUPPORT=y
+CONFIG_HTTPD_WS_POST_HANDSHAKE_CB_SUPPORT=y
+# 10 WebSocket + 3 HTTP + 3 que reserva esp_http_server
+CONFIG_LWIP_MAX_SOCKETS=16
 # Wi-Fi en nucleo 0 (por defecto) y log
 CONFIG_LOG_DEFAULT_LEVEL_INFO=y

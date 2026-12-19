@@ -1,38 +1,28 @@
-//! Persistencia en NVS (espacio de nombres `"luz"`). Ver docs/TAREA.md §4.3.
+//! Persistencia en NVS (espacio de nombres `"luz"`).
 //!
-//! Claves: `wifi_ssid`, `wifi_pass` y `estado` (JSON de [`Estado`]). Las claves de versiones
-//! anteriores (`admin_pass`, `admin_clave`, `api_keys`) se borran al cargar: la API ahora usa
-//! una key fija en el código (`web::API_KEY`). El estado se guarda con un debounce de 2 s para no desgastar
-//! la flash: ver [`Debounce`] e [`iniciar_guardado_estado`].
+//! Claves: `wifi_ssid`, `wifi_pass` y las del servidor central (`n_global`, `n_clave` y una
+//! `n_uNN` por usuario). Cada entrada se escribe solo si su contenido cambió. El estado de la
+//! luz ya no se guarda: se recalcula conforme los clientes se conectan.
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use esp_idf_svc::nvs::{EspDefaultNvsPartition, EspNvs, NvsDefault};
 use log::{info, warn};
-
-use crate::estado::{Estado, EstadoCompartido};
+use luz_nucleo::servidor::{Entrada, Servidor};
 
 const ESPACIO: &str = "luz";
 const K_WIFI_SSID: &str = "wifi_ssid";
 const K_WIFI_PASS: &str = "wifi_pass";
-/// Claves de versiones anteriores (administrador y API keys en NVS): se borran al cargar.
-const K_OBSOLETAS: [&str; 3] = ["admin_pass", "admin_clave", "api_keys"];
-const K_ESTADO: &str = "estado";
-
-/// Tiempo sin cambios antes de escribir el estado en la flash.
-pub const DEBOUNCE_ESTADO: Duration = Duration::from_secs(2);
-/// Periodo con el que el hilo de guardado revisa el estado.
-const PERIODO_GUARDADO: Duration = Duration::from_millis(250);
+/// Claves de versiones anteriores: se borran al cargar.
+const K_OBSOLETAS: [&str; 4] = ["admin_pass", "admin_clave", "api_keys", "estado"];
 
 /// Configuración persistente. Los campos públicos son una copia en RAM de lo que hay en NVS;
 /// para cambiarlos hay que usar los métodos `guardar_*`, que escriben en la flash.
 pub struct Config {
     pub wifi_ssid: Option<String>,
     pub wifi_pass: String,
-    /// Último estado escrito en NVS (no el estado en vivo, que está en `EstadoCompartido`).
-    pub estado: Estado,
+    /// Lo último leído o escrito del servidor central, para escribir solo las diferencias.
+    nucleo: Vec<Entrada>,
     nvs: EspNvs<NvsDefault>,
 }
 
@@ -44,8 +34,7 @@ pub fn bloquear<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Config {
-    /// Abre el espacio `"luz"` y lee todas las claves. Un JSON de estado corrupto se
-    /// reemplaza por `Estado::default()` (con un aviso en el log).
+    /// Abre el espacio `"luz"` y lee la red guardada.
     pub fn cargar(particion: EspDefaultNvsPartition) -> Result<Self> {
         let nvs = EspNvs::new(particion, ESPACIO, true).context("abriendo NVS \"luz\"")?;
 
@@ -58,17 +47,9 @@ impl Config {
                 Err(e) => warn!("config: no se pudo borrar \"{clave}\": {e:?}"),
             }
         }
-        let estado = match leer_str(&nvs, K_ESTADO)? {
-            Some(json) => serde_json::from_str(&json).unwrap_or_else(|e| {
-                warn!("config: estado guardado inválido ({e}); se usa el de fábrica");
-                Estado::default()
-            }),
-            None => Estado::default(),
-        };
-
         info!("config: wifi_ssid={:?}", wifi_ssid);
 
-        Ok(Self { wifi_ssid, wifi_pass, estado, nvs })
+        Ok(Self { wifi_ssid, wifi_pass, nucleo: Vec::new(), nvs })
     }
 
     /// Envuelve la configuración en `Arc<Mutex<…>>`.
@@ -94,17 +75,36 @@ impl Config {
         Ok(())
     }
 
-    /// Escribe el estado en NVS de inmediato, solo si difiere del último guardado.
-    /// Para el debounce usar [`iniciar_guardado_estado`] o [`Debounce`].
-    pub fn guardar_estado(&mut self, estado: &Estado) -> Result<()> {
-        if *estado == self.estado {
-            return Ok(());
+    /// Lee las entradas del servidor central.
+    pub fn leer_nucleo(&mut self) -> Result<Vec<Entrada>> {
+        self.nucleo.clear();
+        for clave in Servidor::claves() {
+            if let Some(valor) = leer_str(&self.nvs, &clave)? {
+                self.nucleo.push((clave, valor));
+            }
         }
-        let json = serde_json::to_string(estado)?;
-        self.nvs.set_str(K_ESTADO, &json)?;
-        self.estado = estado.clone();
-        info!("config: estado guardado ({} bytes)", json.len());
-        Ok(())
+        Ok(self.nucleo.clone())
+    }
+
+    /// Deja en NVS exactamente `entradas`, tocando solo lo que difiere. Devuelve cuántas
+    /// entradas escribió o borró.
+    pub fn guardar_nucleo(&mut self, entradas: &[Entrada]) -> Result<usize> {
+        let mut tocadas = 0;
+        for (clave, valor) in entradas {
+            if !self.nucleo.iter().any(|(k, v)| k == clave && v == valor) {
+                self.nvs.set_str(clave, valor)?;
+                // Entrada por entrada: si una falla, no se reescriben las que ya están.
+                self.nucleo.retain(|(k, _)| k != clave);
+                self.nucleo.push((clave.clone(), valor.clone()));
+                tocadas += 1;
+            }
+        }
+        while let Some(i) = self.nucleo.iter().position(|(c, _)| !entradas.iter().any(|(k, _)| k == c)) {
+            self.nvs.remove(&self.nucleo[i].0)?;
+            self.nucleo.remove(i);
+            tocadas += 1;
+        }
+        Ok(tocadas)
     }
 }
 
@@ -115,62 +115,4 @@ fn leer_str(nvs: &EspNvs<NvsDefault>, clave: &str) -> Result<Option<String>> {
     };
     let mut buf = vec![0u8; largo.max(1)];
     Ok(nvs.get_str(clave, &mut buf)?.map(str::to_owned))
-}
-
-/// Lógica pura del debounce: guardar solo cuando el estado lleva `DEBOUNCE_ESTADO` sin
-/// cambiar y es distinto del último guardado.
-pub struct Debounce {
-    ultimo_visto: Option<Estado>,
-    desde: Instant,
-}
-
-impl Default for Debounce {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl Debounce {
-    pub fn new() -> Self {
-        Self { ultimo_visto: None, desde: Instant::now() }
-    }
-
-    /// Devuelve `Some(estado)` cuando hay que escribirlo ahora.
-    pub fn tick(&mut self, actual: &Estado, guardado: &Estado, ahora: Instant) -> Option<Estado> {
-        if self.ultimo_visto.as_ref() != Some(actual) {
-            self.ultimo_visto = Some(actual.clone());
-            self.desde = ahora;
-            return None;
-        }
-        if actual != guardado && ahora.duration_since(self.desde) >= DEBOUNCE_ESTADO {
-            return Some(actual.clone());
-        }
-        None
-    }
-}
-
-/// Lanza un hilo que guarda `estado` en NVS ~2 s después del último cambio.
-pub fn iniciar_guardado_estado(
-    config: ConfigCompartida,
-    estado: EstadoCompartido,
-) -> Result<JoinHandle<()>> {
-    let hilo = std::thread::Builder::new()
-        .name("guardar_estado".into())
-        .stack_size(6144)
-        .spawn(move || {
-            let mut debounce = Debounce::new();
-            loop {
-                std::thread::sleep(PERIODO_GUARDADO);
-                let actual = bloquear(&estado).clone();
-                let mut cfg = bloquear(&config);
-                if let Some(e) = debounce.tick(&actual, &cfg.estado, Instant::now()) {
-                    if let Err(err) = cfg.guardar_estado(&e) {
-                        warn!("config: no se pudo guardar el estado: {err:?}");
-                        // Reintentar dentro de otros DEBOUNCE_ESTADO, no en cada tick.
-                        debounce.desde = Instant::now();
-                    }
-                }
-            }
-        })?;
-    Ok(hilo)
 }

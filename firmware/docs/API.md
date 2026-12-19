@@ -1,6 +1,6 @@
 # API de luz-esp32
 
-API HTTP + JSON del firmware de la luz LED (2 tiras WS2812 de 30 LEDs). Este archivo es la única fuente de la documentación: el firmware lo incrusta al compilar y lo muestra en **`GET /api`** (y en crudo en `GET /api.md`). Si cambias una ruta en `src/web.rs`, actualiza este archivo; al recompilar, la placa sirve la versión nueva.
+API HTTP + JSON del firmware de la luz LED (2 tiras WS2812 de 30 LEDs). La luz muestra el estado de la oficina, que calcula el propio equipo a partir de lo que reportan las aplicaciones de escritorio: ese protocolo (`/api/v1/…`, WebSocket) está descrito en `docs/protocolo.md` del repositorio y resumido [abajo](#api-v1). El resto de rutas son de administración y de control manual. Este archivo es la única fuente de la documentación: el firmware lo incrusta al compilar y lo muestra en **`GET /api`** (y en crudo en `GET /api.md`). Si cambias una ruta en `src/web.rs`, actualiza este archivo; al recompilar, la placa sirve la versión nueva.
 
 ## Conexión
 
@@ -13,40 +13,57 @@ API HTTP + JSON del firmware de la luz LED (2 tiras WS2812 de 30 LEDs). Este arc
 
 ## Autenticación
 
-Una sola API key, fija en el firmware (constante `API_KEY` en `src/web.rs`):
+El equipo tiene **una clave propia**, que no está en el firmware ni en el repositorio. La define la primera persona que se registra con la aplicación o que entra a la página web; a partir de ahí hay que conocerla.
 
-```
-__API_KEY__
-```
-
-> En el archivo del repositorio la key aparece como un marcador; la placa pone la key real al servir esta documentación en `/api`.
-
-- **Las rutas GET son públicas.**
-- **Todas las rutas POST** exigen la key en una de estas cabeceras:
-  - `X-API-Key: <key>`
-  - `Authorization: Bearer <key>`
-- Si falta o no coincide: `401 {"error": "falta o es incorrecta la API key"}`.
-- Para cambiarla: editar `API_KEY`, recompilar y flashear (o subir por OTA).
-- La página web (`GET /`) la recibe incrustada, así que cualquiera en la misma red puede verla. Es un proyecto de hobby: no hay usuarios ni contraseña de administrador.
+- Son públicas: `GET /`, `/api`, `/api.md`, `/api/v1/info`, `/api/estado`, `/api/efectos`, `/api/info` y `/api/wifi`.
+- **Las demás rutas** exigen la clave en una de estas cabeceras:
+  - `X-API-Key: <clave>`
+  - `Authorization: Bearer <clave>`
+- Tras 5 claves incorrectas distintas, el equipo rechaza todas durante un minuto (`429`). Repetir la misma cuenta una sola vez.
+- Para cambiarla: `POST /api/v1/clave` con `{"actual": "…", "nueva": "…"}`.
+- Si se pierde: conectar el equipo por USB, abrir el puerto serie (115200) y escribir `borrar-clave` + Enter. Los usuarios se conservan.
+- El tráfico va sin cifrar (HTTP): alguien que capture la red local puede ver la clave. No expongas el equipo a internet.
 
 ## Errores
 
-Todos los errores de la API responden `{"error": "mensaje"}`:
+Todos los errores responden `{"codigo": "…", "error": "mensaje"}`:
 
-| Código | Cuándo |
-|---|---|
-| `400` | Falta el cuerpo, JSON inválido, campo faltante o valor fuera de rango (p. ej. `velocidad` > 100, un canal RGB > 255, tira inexistente) |
-| `401` | POST sin API key o con una incorrecta |
-| `413` | Cuerpo de más de 2048 bytes (en `/api/ota`: imagen más grande que la partición, 0x1E0000 bytes) |
-| `500` | Error interno (escaneo Wi-Fi, flash, OTA) |
+| HTTP | `codigo` | Cuándo |
+|---|---|---|
+| `400` | `invalido` | Falta el cuerpo, JSON inválido, valor fuera de rango o cuerpo de más de 2048 bytes |
+| `401` | `no_autorizado`, `clave_incorrecta` | Falta la clave o no es correcta |
+| `403` | `sin_reclamar` | El equipo todavía no tiene clave |
+| `404` | `no_existe` | No existe ese usuario |
+| `409` | `modo_automatico` | Control manual sin activar antes el modo manual |
+| `409` | `id_en_uso`, `ya_reclamado` | Ver `docs/protocolo.md` |
+| `413` | — | En `/api/ota`: la imagen no cabe en la partición (0x1E0000 bytes) |
+| `429` | `bloqueado` | Demasiadas claves incorrectas seguidas |
+| `500` | `interno` | Error interno (escaneo Wi-Fi, flash, OTA) |
+| `503` | `registro_lleno` | Ya hay 16 usuarios |
 
 Las rutas que no existen responden `404` con el texto por defecto del servidor de ESP-IDF (no JSON).
+
+## API v1
+
+| Método | Ruta | Auth | Descripción |
+|---|---|---|---|
+| GET | `/api/v1/info` | — | Identidad, versiones, límites, memoria y tiempo encendido. Sirve para comprobar que el equipo responde |
+| GET | `/api/v1/instantanea` | clave o usuario | Usuarios, estados, colores globales, estado general y color de la luz |
+| POST | `/api/v1/usuarios` | clave en el cuerpo | Registra un equipo |
+| DELETE | `/api/v1/usuarios/<id>` | clave | Elimina un usuario |
+| POST | `/api/v1/clave` | — / clave actual | Define o cambia la clave |
+| POST | `/api/v1/manual` | clave | `{"minutos": 0–60}`: activa el modo manual; 0 vuelve al automático |
+| WS | `/api/v1/ws` | token de usuario | Sesión de la aplicación: estado, heartbeats, cambios y eventos |
+
+### Modo manual
+
+`encender`, `color`, `efecto` y `oficina` solo funcionan en modo manual; si no, responden `409` y la luz no cambia. El modo manual caduca solo (60 minutos como máximo) y las aplicaciones avisan de que está activo. El estado de la oficina se sigue calculando y se muestra en cuanto termina.
 
 ## Modelo de datos
 
 ### Estado
 
-Lo devuelve `GET /api/estado` y **todas las rutas POST de control** (`encender`, `color`, `efecto`, `brillo`, `oficina`) tras aplicar el cambio.
+Lo que muestran las tiras en este momento. Lo devuelve `GET /api/estado` y **todas las rutas POST de control** (`encender`, `color`, `efecto`, `brillo`, `oficina`) tras aplicar el cambio.
 
 ```json
 {
@@ -68,7 +85,7 @@ Lo devuelve `GET /api/estado` y **todas las rutas POST de control** (`encender`,
 | `tiras[].color` | `[r, g, b]`, 0–255 | Color base; solo lo usan algunos efectos |
 | `tiras[].velocidad` | 0–100 | 50 = velocidad nominal de la app original |
 
-- El estado se guarda en la flash 2 s después del último cambio y se restaura al arrancar.
+- Este estado no se guarda: al arrancar, la luz está apagada hasta que se conecta la primera aplicación.
 - Los niveles reales se limitan como en la app original: máximo `0xD5` por canal en colores y `0xA7` en blanco (r = g = b). Por eso `[255,255,255]` no da el máximo físico.
 
 ### Tira
@@ -111,15 +128,15 @@ El campo `tira` de las peticiones acepta:
 | GET | `/api/efectos` | — | Efectos disponibles |
 | GET | `/api/info` | — | Versión, red, memoria, partición OTA |
 | GET | `/api/wifi` | — | Red configurada y estado de conexión |
-| GET | `/api/wifi/redes` | — | Escanea redes Wi-Fi visibles |
-| POST | `/api/encender` | key | Enciende o apaga |
-| POST | `/api/color` | key | Color sólido en una o ambas tiras |
-| POST | `/api/efecto` | key | Efecto en una o ambas tiras |
-| POST | `/api/brillo` | key | Brillo global |
-| POST | `/api/oficina` | key | Atajo: blanco (libre) o rojo (en junta) |
-| POST | `/api/wifi` | key | Guarda la red Wi-Fi y reconecta |
-| POST | `/api/ota` | key | Sube un firmware nuevo |
-| POST | `/api/reiniciar` | key | Reinicia la placa |
+| GET | `/api/wifi/redes` | clave | Escanea redes Wi-Fi visibles |
+| POST | `/api/encender` | clave, modo manual | Enciende o apaga |
+| POST | `/api/color` | clave, modo manual | Color sólido en una o ambas tiras |
+| POST | `/api/efecto` | clave, modo manual | Efecto en una o ambas tiras |
+| POST | `/api/brillo` | clave | Brillo global, también en modo automático (se guarda) |
+| POST | `/api/oficina` | clave, modo manual | Atajo: blanco (libre) o rojo (en junta) |
+| POST | `/api/wifi` | clave | Guarda la red Wi-Fi y reconecta |
+| POST | `/api/ota` | clave | Sube un firmware nuevo |
+| POST | `/api/reiniciar` | clave | Reinicia la placa |
 
 ---
 
@@ -142,7 +159,7 @@ Devuelve el [Estado](#estado).
 
 ```json
 {
-  "version": "0.2.0",
+  "version": "0.4.0",
   "ip": "192.168.1.40",
   "rssi": -58,
   "modo": "sta",
@@ -237,11 +254,11 @@ Responde el [Estado](#estado). Un `nombre` desconocido da `400`.
 { "brillo": 64 }
 ```
 
-Cambia solo el brillo global (no enciende la luz si está apagada). Responde el [Estado](#estado).
+Cambia solo el brillo global (no enciende la luz si está apagada). Se guarda en la flash y se aplica también en modo automático. Responde el [Estado](#estado).
 
 ### POST /api/oficina
 
-Atajo para la luz de la oficina: pone **las dos tiras** en sólido, brillo 255, y enciende.
+Atajo heredado, solo en modo manual: no cambia el estado de nadie. Pone **las dos tiras** en sólido, brillo 255, y enciende.
 
 | `estado` | Color |
 |---|---|
@@ -285,12 +302,18 @@ Sin cuerpo. Respuesta: `{"ok": true, "reinicio_ms": 500}` y la placa reinicia me
 ## Ejemplos con curl
 
 ```bash
-KEY=__API_KEY__
+KEY='la clave del equipo'
 H='Content-Type: application/json'
 
 # leer estado e info
 curl http://luz.local/api/estado
 curl http://luz.local/api/info
+
+# estado de la oficina
+curl -H "X-API-Key: $KEY" http://luz.local/api/v1/instantanea
+
+# activar el modo manual 10 minutos (necesario para color, efecto, encender y oficina)
+curl -H "X-API-Key: $KEY" -d '{"minutos":10}' http://luz.local/api/v1/manual
 
 # las dos tiras en rojo
 curl -H "X-API-Key: $KEY" -H "$H" -d '{"tira":"todas","rgb":[255,0,0]}' http://luz.local/api/color
@@ -317,7 +340,7 @@ curl -H "Authorization: Bearer $KEY" -H "$H" -d '{"encendido":true}' http://luz.
 curl -H "X-API-Key: $KEY" -H "$H" -d '{"ssid":"MiRed","clave":"secreta123"}' http://luz.local/api/wifi
 
 # OTA desde la terminal
-curl -H "X-API-Key: $KEY" --data-binary @dist/luz-esp32-0.2.0.bin http://luz.local/api/ota
+curl -H "X-API-Key: $KEY" --data-binary @dist/luz-esp32-0.4.0.bin http://luz.local/api/ota
 
 # reiniciar
 curl -H "X-API-Key: $KEY" -X POST http://luz.local/api/reiniciar

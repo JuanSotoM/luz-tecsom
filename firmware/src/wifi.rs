@@ -9,7 +9,7 @@
 //!   STA conecta, el AP sigue [`GRACIA_AP`] más (para que el celular vea la IP nueva en la
 //!   página) y luego se apaga.
 //! - En STA, si se pierde la conexión se reintenta 30 s y, si falla, se vuelve al AP.
-//! - mDNS (`luz.local`, `_http._tcp` :80) solo con la feature de cargo `mdns`, que requiere el
+//! - mDNS (`luz.local`, `_http._tcp` y `_luzly._tcp` :80) solo con la feature de cargo `mdns`, que requiere el
 //!   componente remoto `espressif/mdns` (ver el informe de integración).
 //!
 //! Todo el driver vive en un hilo supervisor; el resto del firmware usa el handle [`Wifi`].
@@ -197,7 +197,7 @@ pub fn iniciar(
 
     #[cfg(feature = "mdns")]
     {
-        match iniciar_mdns() {
+        match iniciar_mdns(&ssid_ap) {
             Ok(m) => sup._mdns = Some(m),
             Err(e) => warn!("wifi: mDNS no disponible: {e:?}"),
         }
@@ -215,11 +215,14 @@ pub fn iniciar(
 }
 
 #[cfg(feature = "mdns")]
-fn iniciar_mdns() -> Result<esp_idf_svc::mdns::EspMdns> {
+fn iniciar_mdns(id: &str) -> Result<esp_idf_svc::mdns::EspMdns> {
     let mut mdns = esp_idf_svc::mdns::EspMdns::take()?;
     mdns.set_hostname(HOSTNAME)?;
-    mdns.set_instance_name("Luz LED")?;
-    mdns.add_service(Some("Luz LED"), "_http", "_tcp", 80, &[("path", "/")])?;
+    // El nombre lleva el identificador: puede haber varias luces en la misma red.
+    mdns.set_instance_name(id)?;
+    mdns.add_service(Some(id), "_http", "_tcp", 80, &[("path", "/")])?;
+    let version = luz_nucleo::protocolo::VERSION.to_string();
+    mdns.add_service(Some(id), "_luzly", "_tcp", 80, &[("id", id), ("proto", version.as_str())])?;
     info!("wifi: mDNS activo como {HOSTNAME}.local");
     Ok(mdns)
 }

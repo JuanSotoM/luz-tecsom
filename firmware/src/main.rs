@@ -1,8 +1,10 @@
+mod centro;
 mod codificacion;
 mod config;
 mod efectos;
 mod estado;
 mod leds;
+mod luz;
 mod ota;
 mod web;
 mod wifi;
@@ -31,9 +33,11 @@ fn main() -> anyhow::Result<()> {
     let sysloop = EspSystemEventLoop::take()?;
     let nvs = EspDefaultNvsPartition::take()?;
 
-    // 1. Configuración persistida (wifi, admin, último estado)
+    // 1. Configuración persistida
     let cfg = config::Config::cargar(nvs.clone())?;
-    let estado: EstadoCompartido = Arc::new(Mutex::new(cfg.estado.clone()));
+    // Apagada hasta que alguien reporte su estado: un reinicio no restaura el color anterior.
+    let estado: EstadoCompartido =
+        Arc::new(Mutex::new(estado::Estado { encendido: false, ..Default::default() }));
     let (ssid, pass) = (cfg.wifi_ssid.clone(), cfg.wifi_pass.clone());
     let cfg = cfg.compartida();
 
@@ -41,14 +45,14 @@ fn main() -> anyhow::Result<()> {
     let salida = SalidaSpi::new(p.spi2, p.spi3, p.pins.gpio32, p.pins.gpio33)?;
     lanzar_efectos(estado.clone(), salida)?;
 
-    // 3. Guardado del estado en NVS con debounce
-    config::iniciar_guardado_estado(cfg.clone(), estado.clone())?;
+    // 3. Servidor central: usuarios, sesiones y color de la luz
+    let centro = centro::Centro::iniciar(cfg.clone(), estado.clone())?;
 
     // 4. Wi-Fi (STA o AP de respaldo) en el núcleo 0
     let wifi = wifi::iniciar(p.modem, sysloop.clone(), Some(nvs), ssid, pass)?;
 
     // 5. Servidor HTTP + API (mantener `_http` vivo)
-    let _http = web::iniciar(web::Contexto { estado, config: cfg, wifi: wifi.clone() })?;
+    let _http = web::iniciar(web::Contexto { estado, config: cfg, wifi: wifi.clone(), centro: centro.clone() })?;
 
     // 6. Red y servidor arriba: la versión actual es buena (si no, el bootloader hace rollback)
     if let Err(e) = ota::marcar_valida() {
@@ -56,7 +60,7 @@ fn main() -> anyhow::Result<()> {
     }
     log::info!("listo; partición {}", ota::particion_en_ejecucion());
 
-    lanzar_consola_serial(wifi.clone())?;
+    lanzar_consola_serial(wifi.clone(), centro)?;
 
     // Informe de red por serial: al cambiar y cada 60 s. Buscar la línea "RED:".
     // (el RSSI no cuenta como cambio: varía todo el tiempo)
@@ -90,8 +94,9 @@ fn linea_red(w: &wifi::InfoWifi) -> String {
     )
 }
 
-/// Consola por serial: escribir `ip` (o `info`) + Enter responde con la línea `RED:`.
-fn lanzar_consola_serial(wifi: wifi::Wifi) -> anyhow::Result<()> {
+/// Consola por serial: `ip` (o `info`) responde con la línea `RED:`; `borrar-clave` olvida la
+/// clave del dispositivo, para quien la perdió y tiene acceso físico.
+fn lanzar_consola_serial(wifi: wifi::Wifi, centro: centro::CentroCompartido) -> anyhow::Result<()> {
     std::thread::Builder::new().stack_size(4096).spawn(move || {
         use std::io::BufRead;
         let stdin = std::io::stdin();
@@ -102,8 +107,12 @@ fn lanzar_consola_serial(wifi: wifi::Wifi) -> anyhow::Result<()> {
                 Ok(0) | Err(_) => std::thread::sleep(Duration::from_millis(200)),
                 Ok(_) => match linea.trim() {
                     "ip" | "info" | "red" => println!("{}", linea_red(&wifi.info())),
+                    "borrar-clave" => {
+                        centro.olvidar_clave();
+                        println!("clave borrada: la define quien se registre primero");
+                    }
                     "" => {}
-                    otro => println!("comando desconocido: {otro:?} (usa: ip)"),
+                    otro => println!("comando desconocido: {otro:?} (usa: ip, borrar-clave)"),
                 },
             }
         }
