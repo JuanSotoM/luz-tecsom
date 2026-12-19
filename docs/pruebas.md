@@ -13,7 +13,7 @@ Fecha: 19 de diciembre de 2026. Aplicación 0.1.0, firmware 0.4.0. Equipo: MacBo
 | Ejecución real | Contra el simulador | `--version` con Rosetta | Ubuntu con GNOME: completa, contra el simulador | Completa, contra el simulador; detección con una marca simulada | **Pendiente** |
 | Paquete | `.dmg` universal, firma ad hoc | Incluido | `.tar.gz`: instala y desinstala | Instalador `.exe`: instala, actualiza y desinstala | Imagen OTA |
 
-Los flujos de GitHub Actions están escritos pero **nunca se han ejecutado**.
+El flujo *CI* pasa completo en GitHub Actions (macOS, Windows, Linux y firmware). El flujo *Publicar* **todavía no se ha ejecutado**.
 
 ## Pruebas automáticas
 

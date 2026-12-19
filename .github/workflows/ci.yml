@@ -68,6 +68,9 @@ jobs:
         with:
           buildtargets: esp32
           ldproxy: true
+        env:
+          # Sin él, la descarga de la toolchain choca con el límite anónimo de la API.
+          GITHUB_TOKEN: ${{ github.token }}
       - uses: actions/cache@v4
         with:
           path: ~/.espressif
