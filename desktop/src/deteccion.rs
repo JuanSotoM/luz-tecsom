@@ -6,22 +6,106 @@ use luz_nucleo::protocolo::Disponibilidad;
 
 use crate::plataforma;
 
-/// Uso de los dispositivos en un instante. `None` = no se pudo determinar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dispositivo {
+    Camara,
+    Microfono,
+}
+
+/// Lo que un mecanismo del sistema operativo dice sobre un dispositivo.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Testigo {
+    pub mecanismo: &'static str,
+    pub dispositivo: Dispositivo,
+    /// `None` = no lo pudo determinar.
+    pub en_uso: Option<bool>,
+    /// Quién lo usa, si se sabe. Solo para el registro local: nunca sale de la computadora.
+    pub programas: Vec<String>,
+}
+
+impl Testigo {
+    /// Para mecanismos que dan la lista de programas: en uso si hay alguno.
+    pub fn nuevo(
+        mecanismo: &'static str,
+        dispositivo: Dispositivo,
+        programas: Option<Vec<String>>,
+    ) -> Self {
+        let en_uso = programas.as_ref().map(|p| !p.is_empty());
+        let mut programas = programas.unwrap_or_default();
+        programas.sort();
+        programas.dedup();
+        Self {
+            mecanismo,
+            dispositivo,
+            en_uso,
+            programas,
+        }
+    }
+}
+
+/// Lo que dicen todos los mecanismos en un instante.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Lectura {
-    pub camara: Option<bool>,
-    pub microfono: Option<bool>,
+    pub testigos: Vec<Testigo>,
 }
 
 impl Lectura {
+    /// Basta con que un mecanismo vea actividad. Para afirmar que está en reposo, alguno tiene
+    /// que haberlo comprobado y ninguno contradecirlo.
+    pub fn uso(&self, d: Dispositivo) -> Option<bool> {
+        let dicen = || {
+            self.testigos
+                .iter()
+                .filter(|t| t.dispositivo == d)
+                .filter_map(|t| t.en_uso)
+        };
+        dicen()
+            .any(|u| u)
+            .then_some(true)
+            .or_else(|| dicen().next())
+    }
+
     /// Basta un dispositivo en uso para estar en junta; para estar libre hacen falta los dos
     /// confirmados en reposo.
-    pub fn disponibilidad(self) -> Disponibilidad {
-        match (self.camara, self.microfono) {
+    pub fn disponibilidad(&self) -> Disponibilidad {
+        match (
+            self.uso(Dispositivo::Camara),
+            self.uso(Dispositivo::Microfono),
+        ) {
             (Some(true), _) | (_, Some(true)) => Disponibilidad::EnJunta,
             (Some(false), Some(false)) => Disponibilidad::Libre,
             _ => Disponibilidad::Desconocido,
         }
+    }
+
+    /// Un renglón por lectura: `cámara: registro=sí (chrome.exe) sensores=no · micrófono: …`
+    pub fn resumen(&self) -> String {
+        let de = |d| {
+            let partes: Vec<String> = self
+                .testigos
+                .iter()
+                .filter(|t| t.dispositivo == d)
+                .map(|t| {
+                    let uso = match t.en_uso {
+                        Some(true) => "sí",
+                        Some(false) => "no",
+                        None => "?",
+                    };
+                    let quien = if t.programas.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" ({})", t.programas.join(", "))
+                    };
+                    format!("{}={uso}{quien}", t.mecanismo)
+                })
+                .collect();
+            partes.join(" ")
+        };
+        format!(
+            "cámara: {} · micrófono: {}",
+            de(Dispositivo::Camara),
+            de(Dispositivo::Microfono)
+        )
     }
 }
 
@@ -96,6 +180,7 @@ pub fn iniciar(avisar: impl Fn(Disponibilidad) + Send + 'static) -> std::io::Res
         .name("deteccion".into())
         .spawn(move || {
             let mut filtro = Antirrebote::new();
+            let mut anterior = None;
             loop {
                 let recibido = match filtro.vence() {
                     Some(fin) => rx.recv_timeout(fin.saturating_duration_since(Instant::now())),
@@ -103,8 +188,13 @@ pub fn iniciar(avisar: impl Fn(Disponibilidad) + Send + 'static) -> std::io::Res
                 };
                 let nuevo = match recibido {
                     Ok(lectura) => {
-                        tracing::debug!(?lectura, "dispositivos");
-                        filtro.observar(Lectura::disponibilidad(lectura), Instant::now())
+                        let d = lectura.disponibilidad();
+                        // Historial local: qué vio cada mecanismo, solo cuando cambia.
+                        if anterior.as_ref() != Some(&lectura) {
+                            tracing::info!("dispositivos: {}", lectura.resumen());
+                            anterior = Some(lectura);
+                        }
+                        filtro.observar(d, Instant::now())
                     }
                     Err(RecvTimeoutError::Timeout) => filtro.tic(Instant::now()),
                     Err(RecvTimeoutError::Disconnected) => {
@@ -129,7 +219,19 @@ mod tests {
     use Disponibilidad::*;
 
     fn leer(camara: Option<bool>, microfono: Option<bool>) -> Disponibilidad {
-        Lectura { camara, microfono }.disponibilidad()
+        let t = |dispositivo, en_uso| Testigo {
+            mecanismo: "x",
+            dispositivo,
+            en_uso,
+            programas: vec![],
+        };
+        Lectura {
+            testigos: vec![
+                t(Dispositivo::Camara, camara),
+                t(Dispositivo::Microfono, microfono),
+            ],
+        }
+        .disponibilidad()
     }
 
     #[test]
@@ -143,6 +245,43 @@ mod tests {
         assert_eq!(leer(Some(false), None), Desconocido);
         assert_eq!(leer(None, Some(true)), EnJunta);
         assert_eq!(leer(None, None), Desconocido);
+    }
+
+    #[test]
+    fn basta_un_mecanismo_y_un_fallo_no_tapa_a_los_demas() {
+        let mic = |v: &[Option<bool>]| {
+            let t = |en_uso: &Option<bool>| Testigo {
+                mecanismo: "x",
+                dispositivo: Dispositivo::Microfono,
+                en_uso: *en_uso,
+                programas: vec![],
+            };
+            Lectura {
+                testigos: v.iter().map(t).collect(),
+            }
+            .uso(Dispositivo::Microfono)
+        };
+        assert_eq!(mic(&[Some(false), Some(true)]), Some(true));
+        assert_eq!(mic(&[None, Some(true)]), Some(true));
+        assert_eq!(mic(&[None, Some(false)]), Some(false));
+        assert_eq!(mic(&[None, None]), None);
+        assert_eq!(mic(&[]), None);
+    }
+
+    #[test]
+    fn resumen_para_el_historial() {
+        let chrome = || Some(vec!["chrome.exe".to_owned(), "chrome.exe".to_owned()]);
+        let l = Lectura {
+            testigos: vec![
+                Testigo::nuevo("registro", Dispositivo::Camara, Some(vec![])),
+                Testigo::nuevo("registro", Dispositivo::Microfono, None),
+                Testigo::nuevo("audio", Dispositivo::Microfono, chrome()),
+            ],
+        };
+        assert_eq!(
+            l.resumen(),
+            "cámara: registro=no · micrófono: registro=? audio=sí (chrome.exe)"
+        );
     }
 
     fn seg(base: Instant, s: f32) -> Instant {

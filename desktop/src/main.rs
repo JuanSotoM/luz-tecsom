@@ -27,19 +27,9 @@ fn detectar() {
     let mut anterior = None;
     println!("Abre y cierra la cámara o el micrófono. Ctrl+C para terminar.");
     for l in rx {
-        if anterior != Some(l) {
-            let texto = |v| match v {
-                Some(true) => "EN USO",
-                Some(false) => "en reposo",
-                None => "no se puede saber",
-            };
-            println!(
-                "{:7.2} s  cámara: {:<18} micrófono: {:<18} → {:?}",
-                inicio.elapsed().as_secs_f32(),
-                texto(l.camara),
-                texto(l.microfono),
-                l.disponibilidad()
-            );
+        if anterior.as_ref() != Some(&l) {
+            let t = inicio.elapsed().as_secs_f32();
+            println!("{t:7.2} s  {:?}  {}", l.disponibilidad(), l.resumen());
             anterior = Some(l);
         }
     }

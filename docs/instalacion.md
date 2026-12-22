@@ -75,4 +75,4 @@ Paquetes: `empaquetado/macos/empaquetar.sh`, `empaquetado/linux/empaquetar.sh`, 
 En la carpeta de datos (macOS: `~/Library/Application Support/Luzly`; Linux: `~/.config/luzly`; Windows: la indicada arriba):
 
 - `ajustes.json`: identidad y dispositivo. Contiene tu token: no lo compartas ni lo copies a otra computadora.
-- `registro.log`: registro local; no se envía a ningún sitio. Con `LUZLY_DEPURAR=1` es más detallado.
+- `registro.log`: registro local, con la conexión y [lo que detecta](deteccion.md#historial-para-diagnosticar), incluido el programa. No se envía a ningún sitio. Con `LUZLY_DEPURAR=1` es más detallado.

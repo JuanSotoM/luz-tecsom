@@ -34,7 +34,7 @@ Que cualquier programa use tu cámara o tu micrófono durante más de 3 segundos
 - Silenciarte dentro de la llamada normalmente no cambia nada: el programa sigue usando el micrófono.
 - Si solo escuchas, sin cámara ni micrófono, aparecerás como Libre.
 
-La aplicación no graba, no escucha y no sabe con quién hablas. A la luz solo le dice «libre», «en junta» o «desconocido».
+La aplicación no graba, no escucha y no sabe con quién hablas. A la luz solo le dice «libre», «en junta» o «desconocido». En tu computadora guarda un historial con la hora y el programa que usó la cámara o el micrófono, por si hay que revisar una falla; nadie más lo ve.
 
 ## Problemas frecuentes
 
@@ -45,6 +45,7 @@ La aplicación no graba, no escucha y no sabe con quién hablas. A la luz solo l
 | «Este equipo no está registrado» | Te eliminaron o la luz se borró. *Configuración → Cambiar de dispositivo…* y regístrate otra vez |
 | «Versiones incompatibles» | El mensaje indica si hay que actualizar la aplicación o la luz |
 | «Ya hay 10 equipos conectados» | Es el máximo. Se reintenta cada minuto |
+| No cambia al entrar a una junta | Envía a quien te da soporte el archivo `registro.log` y la hora aproximada: [dónde está](instalacion.md#archivos-y-diagnóstico) |
 | Siempre apareces en junta | Algún programa mantiene abierto el micrófono o la cámara. Ver [cómo comprobarlo](deteccion.md) |
 | Olvidaron la clave | Hace falta conectar la luz por USB: ver la [API del equipo](../firmware/docs/API.md#autenticación) |
 | La luz no coincide con el icono | El menú avisa si está en modo manual. Termina solo |

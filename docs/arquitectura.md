@@ -77,6 +77,7 @@ Lo que **no** cubre: el tráfico no está cifrado, así que quien capture paquet
 
 | Decisión | Alternativa descartada | Motivo |
 |---|---|---|
+| Varios mecanismos de detección, y basta uno | El mejor de cada sistema | En algunas computadoras con Windows el registro de privacidad no reflejaba el uso y la persona aparecía Libre estando en junta |
 | Un WebSocket por cliente para todo | REST + SSE | SSE necesita otro canal para reportar; `esp_http_server` tiene una sola tarea y un handler que no retorna la ocupa. Con WebSocket, los envíos los hace un hilo aparte |
 | Crate `nucleo` compartido | Definir el protocolo dos veces | Un solo contrato comprobado por el compilador, y pruebas contra la lógica real |
 | `tray-icon` con `ksni` en Linux | Backend GTK | Sin GTK ni libappindicator: solo D-Bus |

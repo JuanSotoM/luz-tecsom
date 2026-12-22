@@ -2,9 +2,10 @@
 //! Leer esas propiedades no requiere permisos de cámara ni de micrófono y no enciende el
 //! indicador de privacidad.
 //!
-//! Micrófono: desde macOS 14 se pregunta por procesos con *entrada* activa. Así, reproducir
-//! música en unos audífonos con micrófono no cuenta. En versiones anteriores solo se puede
-//! preguntar por dispositivo, sin distinguir entrada de salida.
+//! Micrófono: dos preguntas independientes, y basta con que una vea actividad. Una, por los
+//! procesos con *entrada* activa (macOS 14 o posterior). Otra, por los micrófonos en marcha,
+//! sin contar los aparatos que también reproducen (audífonos): en ellos no se distingue
+//! escuchar música de hablar. Antes de macOS 14 sí se cuentan, porque no hay otra forma.
 use std::collections::HashSet;
 use std::ffi::c_void;
 use std::ptr::{NonNull, null, null_mut};
@@ -15,7 +16,7 @@ use objc2_core_audio as ca;
 use objc2_core_media_io as cmio;
 
 use super::RELECTURA;
-use crate::deteccion::Lectura;
+use crate::deteccion::{Dispositivo, Lectura, Testigo};
 
 /// Código de error de CoreAudio/CoreMediaIO.
 type OsStatus = i32;
@@ -35,6 +36,8 @@ const DISPOSITIVOS: u32 = ca::kAudioHardwarePropertyDevices;
 const PROCESOS: u32 = ca::kAudioHardwarePropertyProcessObjectList;
 const EN_MARCHA: u32 = ca::kAudioDevicePropertyDeviceIsRunningSomewhere;
 const PROCESO_CON_ENTRADA: u32 = ca::kAudioProcessPropertyIsRunningInput;
+const PROCESO_PID: u32 = ca::kAudioProcessPropertyPID;
+const SALIDA: u32 = ca::kAudioObjectPropertyScopeOutput;
 const CANALES: u32 = ca::kAudioDevicePropertyStreams;
 
 fn comprobar(estado: OsStatus) -> Result<(), OsStatus> {
@@ -188,6 +191,27 @@ fn escuchar(api: Api, objeto: u32, selector: u32) -> Result<(), OsStatus> {
     })
 }
 
+/// Nombre del proceso detrás de un objeto de audio, para el historial local.
+fn nombre_proceso(objeto: u32) -> String {
+    unsafe extern "C" {
+        fn proc_name(pid: i32, nombre: *mut c_void, tamano: u32) -> i32;
+    }
+    let Some(pid) = leer(Api::Audio, objeto, PROCESO_PID)
+        .ok()
+        .and_then(|v| v.first().copied())
+    else {
+        return "?".into();
+    };
+    let mut b = [0u8; 256];
+    // SAFETY: libproc escribe como mucho el tamaño indicado y devuelve cuántos bytes usó.
+    let n = unsafe { proc_name(pid as i32, b.as_mut_ptr().cast(), b.len() as u32) };
+    if n <= 0 {
+        format!("proceso {pid}")
+    } else {
+        String::from_utf8_lossy(&b[..n as usize]).into_owned()
+    }
+}
+
 #[derive(Default)]
 struct Vigilante {
     escuchados: HashSet<(Api, u32, u32)>,
@@ -207,15 +231,16 @@ impl Vigilante {
         }
     }
 
-    /// ¿Alguno de los objetos está activo? Se suscribe antes de leer, para no perder cambios.
-    /// Con uno activo basta; si ninguno lo está pero alguno falló, no se sabe.
-    fn alguno(&mut self, api: Api, objetos: &[u32], selector: u32) -> Option<bool> {
+    /// Cuáles de los objetos están activos. Se suscribe antes de leer, para no perder cambios.
+    /// `None` si ninguno lo está pero alguno no se pudo leer.
+    fn activos(&mut self, api: Api, objetos: &[u32], selector: u32) -> Option<Vec<u32>> {
         let mut fallo = false;
-        let mut activo_ = false;
+        let mut v = Vec::new();
         for &o in objetos {
             self.suscribir(api, o, selector);
             match activo(api, o, selector) {
-                Ok(a) => activo_ |= a,
+                Ok(true) => v.push(o),
+                Ok(false) => {}
                 // El objeto desapareció entre la lista y la lectura: no es un fallo.
                 Err(e) if e == ca::kAudioHardwareBadObjectError => {}
                 Err(e) => {
@@ -224,50 +249,53 @@ impl Vigilante {
                 }
             }
         }
-        if activo_ {
-            Some(true)
-        } else if fallo {
-            None
-        } else {
-            Some(false)
-        }
+        (!v.is_empty() || !fallo).then_some(v)
     }
 
-    fn microfono(&mut self) -> Option<bool> {
+    fn microfono(&mut self) -> [Testigo; 2] {
         self.suscribir(Api::Audio, SISTEMA, DISPOSITIVOS);
-        let dispositivos: Vec<u32> = leer(Api::Audio, SISTEMA, DISPOSITIVOS)
+        let tiene = |d: u32, ambito| tamano(Api::Audio, d, CANALES, ambito).is_ok_and(|n| n > 0);
+        let microfonos: Option<Vec<u32>> = leer(Api::Audio, SISTEMA, DISPOSITIVOS)
             .inspect_err(|e| tracing::warn!(error = e, "no se pueden listar los micrófonos"))
-            .ok()?
-            .into_iter()
-            .filter(|d| tamano(Api::Audio, *d, CANALES, ENTRADA).is_ok_and(|n| n > 0))
-            .collect();
-        // Se consulta siempre: sus avisos también disparan la relectura por procesos.
-        let por_dispositivo = self.alguno(Api::Audio, &dispositivos, EN_MARCHA);
-        if por_dispositivo == Some(false) {
-            return por_dispositivo;
-        }
-        match leer(Api::Audio, SISTEMA, PROCESOS) {
-            Ok(procesos) => {
-                self.suscribir(Api::Audio, SISTEMA, PROCESOS);
-                self.alguno(Api::Audio, &procesos, PROCESO_CON_ENTRADA)
-            }
-            Err(_) => por_dispositivo, // macOS 13 o anterior
-        }
+            .ok()
+            .map(|v| v.into_iter().filter(|d| tiene(*d, ENTRADA)).collect());
+        let en_marcha = microfonos.and_then(|m| self.activos(Api::Audio, &m, EN_MARCHA));
+
+        let procesos = leer(Api::Audio, SISTEMA, PROCESOS).ok();
+        let hay_procesos = procesos.is_some();
+        let grabando = procesos.and_then(|p| {
+            self.suscribir(Api::Audio, SISTEMA, PROCESOS);
+            self.activos(Api::Audio, &p, PROCESO_CON_ENTRADA)
+        });
+        let programas = grabando.map(|v| v.into_iter().map(nombre_proceso).collect());
+        [
+            Testigo::nuevo("procesos", Dispositivo::Microfono, programas),
+            Testigo {
+                mecanismo: "aparatos",
+                dispositivo: Dispositivo::Microfono,
+                en_uso: en_marcha.map(|v| v.iter().any(|d| !hay_procesos || !tiene(*d, SALIDA))),
+                programas: Vec::new(),
+            },
+        ]
     }
 
-    fn camara(&mut self) -> Option<bool> {
+    fn camara(&mut self) -> Testigo {
         self.suscribir(Api::Video, SISTEMA, DISPOSITIVOS);
         let camaras = leer(Api::Video, SISTEMA, DISPOSITIVOS)
             .inspect_err(|e| tracing::warn!(error = e, "no se pueden listar las cámaras"))
-            .ok()?;
-        self.alguno(Api::Video, &camaras, EN_MARCHA)
+            .ok();
+        let activas = camaras.and_then(|c| self.activos(Api::Video, &c, EN_MARCHA));
+        Testigo {
+            mecanismo: "aparatos",
+            dispositivo: Dispositivo::Camara,
+            en_uso: activas.map(|v| !v.is_empty()),
+            programas: Vec::new(), // el sistema no dice quién
+        }
     }
 
     fn leer(&mut self) -> Lectura {
-        let l = Lectura {
-            camara: self.camara(),
-            microfono: self.microfono(),
-        };
+        let mut testigos = vec![self.camara()];
+        testigos.extend(self.microfono());
         // El sistema reutiliza identificadores: al desaparecer un objeto hay que olvidarlo.
         let vivos: HashSet<u32> = [
             (Api::Audio, DISPOSITIVOS),
@@ -279,7 +307,7 @@ impl Vigilante {
         .chain([SISTEMA])
         .collect();
         self.escuchados.retain(|(_, o, _)| vivos.contains(o));
-        l
+        Lectura { testigos }
     }
 }
 

@@ -1,8 +1,8 @@
 # Registro de pruebas
 
-Fecha: 19 de diciembre de 2026. Aplicación 0.1.0, firmware 0.4.0. Equipo: MacBook Pro con Apple Silicon, macOS 26.6.2. Windows: 11 Pro x64 (10.0.26200). Linux: Ubuntu 24.04 x86-64 con GNOME 46 en X11, y contenedor Debian 12 (ARM64).
+Fecha: 19 y 22 de diciembre de 2026. Aplicación 0.1.0 y 0.2.0, firmware 0.4.0. Equipo: MacBook Pro con Apple Silicon, macOS 26.6.2. Windows: 11 Pro x64 (10.0.26200). Linux: Ubuntu 24.04 x86-64 con GNOME 46 en X11, y contenedor Debian 12 (ARM64).
 
-**No se ha probado nada en la placa física ni con llamadas reales.** El firmware compila y su lógica está probada en la computadora, pero nunca se ha ejecutado en un ESP32.
+El firmware ya corre en la luz de la oficina, con 7 equipos conectados; falta el guion completo de la placa.
 
 ## Estado por plataforma
 
@@ -71,8 +71,27 @@ El flujo *CI* pasa completo en GitHub Actions (macOS, Windows, Linux y firmware)
 - Instalador, sin permisos de administrador: instala, crea el acceso en Inicio, actualiza con la aplicación abierta y desinstala quitando programa, acceso e inicio automático. Conserva la configuración.
 - Se revisaron a la vista la ventana, el menú y el icono del programa. Windows 11 esconde el icono de la barra tras la flecha, así que no se vio ahí.
 - Menú: *Salir* y activar y desactivar *Iniciar automáticamente* (clave `Run`). Una segunda instancia no se duplica.
-- Detección: el equipo no tiene cámara ni micrófono. Se escribió en `ConsentStore` una marca como la de un programa en uso: la aplicación la notó al instante, pasó a «En junta» a los 3 s y volvió a Libre 8 s después de cerrarla. **Falta probar con dispositivos reales.**
+- Detección (0.1.0): ese equipo no tiene cámara ni micrófono. Se escribió en `ConsentStore` una marca como la de un programa en uso: la aplicación la notó al instante, pasó a «En junta» a los 3 s y volvió a Libre 8 s después de cerrarla.
 - `--version` escribe en una consola y al redirigir. Sin puertos a la escucha. 18 MB de conjunto de trabajo y 0.08 s de CPU en 28 s.
+
+## Detección 0.2.0 con cámara y micrófono reales (Windows 11, MacBook Pro)
+
+Las dos versiones corriendo a la vez, con el micrófono abierto en los tres casos:
+
+| Caso | 0.1.0 | 0.2.0 |
+|---|---|---|
+| Uso normal | En junta | En junta |
+| El reloj se corrige y la marca del registro parece anterior al arranque | **Vuelve a Libre con el micrófono abierto** | En junta (`audio`) |
+| Un programa tiene la marca ilegible | **Desconocido** | En junta |
+
+- Los dos fallos se provocaron a propósito, cambiando marcas del registro; no se han confirmado en las computadoras donde falló la oficina.
+- Cámara: la app Cámara y Edge se ven por `registro` y por `sensores`. Micrófono: Edge y una grabación clásica, por `registro` y por `audio`.
+- 0.1.0 detectó 19 de 19 activaciones normales en este equipo: la falla no es general.
+- 0.13 s de CPU en 35 s, en un Core i5 de 2013, y 20 MB. Es la consulta de audio cada 2 s.
+- Linux: los dos mecanismos de micrófono, con PulseAudio en un contenedor. Falta repetirlo en Ubuntu con el micrófono físico.
+- macOS: reproducir audio sigue sin contar como junta. La activación real con la 0.2.0 está pendiente.
+
+En la luz real: 22 de 22 consultas respondidas por su IP desde dos equipos, 126 KB de memoria libre y 99 KB de mínimo con 7 clientes.
 
 ## Mediciones
 

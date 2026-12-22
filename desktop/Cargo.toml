@@ -1,6 +1,6 @@
 [package]
 name = "luzly"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.95"
 publish = false
@@ -34,7 +34,11 @@ objc2-core-audio = { version = "0.3.2", default-features = false, features = ["s
 objc2-core-media-io = { version = "0.3.2", default-features = false, features = ["std", "CMIOHardwareObject", "CMIOHardwareSystem", "CMIOHardwareDevice"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Console", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading"] }
+# COM: sesiones de audio y monitor de cámara. El resto va con windows-sys, que compila antes.
+windows = { version = "0.101", features = ["Win32_Media_Audio", "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant"] }
+# La exige la macro `implement`.
+windows-core = "0.101"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Console", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_LibraryLoader", "Win32_System_Threading"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 inotify = { version = "0.11", default-features = false }

@@ -1,8 +1,9 @@
 //! Linux.
 //!
-//! - Micrófono: protocolo de PulseAudio, que también ofrece PipeWire (`pipewire-pulse`). Una
-//!   fuente «Running» tiene al menos una grabación en curso. Se excluyen los monitores de
-//!   salida (grabar lo que suena no es usar el micrófono). Por eventos.
+//! - Micrófono: protocolo de PulseAudio, que también ofrece PipeWire (`pipewire-pulse`), por
+//!   eventos y con dos preguntas independientes: si algún micrófono está en marcha y si algún
+//!   programa graba de él. Se excluyen los monitores de salida (grabar lo que suena no es usar
+//!   el micrófono). Si no hay servidor de sonido, se consulta a ALSA.
 //! - Cámara: V4L2 no informa su uso. `inotify` avisa cuándo se abre o cierra `/dev/video*` y
 //!   entonces se busca en `/proc` quién la tiene abierta. Solo son visibles los procesos del
 //!   propio usuario.
@@ -12,63 +13,81 @@ use std::io::{self, BufReader};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Sender, channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use inotify::{EventMask, Inotify, WatchMask};
-use pulseaudio::protocol::{self, Command, SourceInfo, SourceState, SubscriptionMask};
+use pulseaudio::protocol::{
+    self, Command, SourceInfo, SourceOutputInfo, SourceState, SubscriptionMask,
+};
 
-use crate::deteccion::Lectura;
+use crate::deteccion::{Dispositivo, Lectura, Testigo};
 
 const REINTENTO: Duration = Duration::from_secs(15);
+const CONSULTA_ALSA: Duration = Duration::from_secs(2);
 
-enum Parte {
-    Camara(Option<bool>),
-    Microfono(Option<bool>),
-}
+/// Recibe lo que ve un vigilante; devuelve `false` si ya nadie escucha.
+type Avisar<'a> = dyn FnMut(Vec<Testigo>) -> bool + 'a;
 
 pub fn vigilar(tx: Sender<Lectura>) {
     let (parcial, partes) = channel();
     let mic = parcial.clone();
     std::thread::spawn(move || {
-        repetir(&mic, Parte::Microfono, vigilar_microfono);
+        repetir(
+            &mut |t| mic.send((Dispositivo::Microfono, t)).is_ok(),
+            vigilar_microfono,
+            |avisar| {
+                // Sin servidor de sonido solo queda ALSA; se reintenta con el servidor al terminar.
+                let fin = Instant::now() + REINTENTO;
+                let mut sigue = true;
+                while sigue && Instant::now() < fin {
+                    let p = alsa_en_uso(Path::new("/proc/asound"));
+                    sigue = avisar(vec![Testigo::nuevo("alsa", Dispositivo::Microfono, p)]);
+                    std::thread::sleep(CONSULTA_ALSA);
+                }
+                sigue
+            },
+        );
     });
     std::thread::spawn(move || {
-        repetir(&parcial, Parte::Camara, |avisar| {
-            vigilar_camara(Path::new("/dev"), avisar)
-        });
+        repetir(
+            &mut |t| parcial.send((Dispositivo::Camara, t)).is_ok(),
+            |avisar| vigilar_camara(Path::new("/dev"), avisar),
+            |avisar| {
+                let sigue = avisar(vec![Testigo::nuevo("v4l2", Dispositivo::Camara, None)]);
+                std::thread::sleep(REINTENTO);
+                sigue
+            },
+        );
     });
-    let mut l = Lectura {
-        camara: None,
-        microfono: None,
-    };
-    let mut faltan = (true, true);
-    for p in partes {
-        match p {
-            Parte::Camara(v) => (l.camara, faltan.0) = (v, false),
-            Parte::Microfono(v) => (l.microfono, faltan.1) = (v, false),
+    let (mut camara, mut microfono) = (None, None);
+    for (dispositivo, testigos) in partes {
+        match dispositivo {
+            Dispositivo::Camara => camara = Some(testigos),
+            Dispositivo::Microfono => microfono = Some(testigos),
         }
         // La primera lectura se entrega completa, para no arrancar en «desconocido» sin motivo.
-        if faltan == (false, false) && tx.send(l).is_err() {
-            return;
+        if let (Some(c), Some(m)) = (&camara, &microfono) {
+            let testigos = c.iter().chain(m).cloned().collect();
+            if tx.send(Lectura { testigos }).is_err() {
+                return;
+            }
         }
     }
 }
 
-/// Mantiene vivo un vigilante: si falla, el dato pasa a desconocido y se reintenta.
+/// Mantiene vivo un vigilante: si falla, cubre `mientras` y lo reintenta.
 fn repetir(
-    tx: &Sender<Parte>,
-    parte: fn(Option<bool>) -> Parte,
-    f: impl Fn(&mut dyn FnMut(Option<bool>) -> bool) -> io::Result<()>,
+    avisar: &mut Avisar,
+    vigilante: impl Fn(&mut Avisar) -> io::Result<()>,
+    mientras: impl Fn(&mut Avisar) -> bool,
 ) {
     loop {
-        let r = f(&mut |v| tx.send(parte(v)).is_ok());
-        if let Err(e) = r {
+        if let Err(e) = vigilante(avisar) {
             tracing::warn!(error = %e, "detección interrumpida; se reintenta");
         }
-        if tx.send(parte(None)).is_err() {
+        if !mientras(avisar) {
             return;
         }
-        std::thread::sleep(REINTENTO);
     }
 }
 
@@ -123,6 +142,15 @@ impl Pulso {
             .map_err(otro)
     }
 
+    fn grabaciones(&mut self) -> io::Result<Vec<SourceOutputInfo>> {
+        self.enviar(&Command::GetSourceOutputInfoList)?;
+        let r = protocol::read_reply_message::<protocol::SourceOutputInfoList>(
+            &mut self.s,
+            self.version,
+        );
+        Ok(r.map_err(otro)?.1)
+    }
+
     fn fuentes(&mut self) -> io::Result<Vec<SourceInfo>> {
         self.enviar(&Command::GetSourceInfoList)?;
         let (_, r) =
@@ -132,13 +160,35 @@ impl Pulso {
     }
 }
 
-fn microfono_en_uso(fuentes: &[SourceInfo]) -> bool {
-    fuentes
+/// Las dos formas de ver una grabación: el micrófono en marcha y el programa que graba.
+fn testigos_microfono(fuentes: &[SourceInfo], grabaciones: &[SourceOutputInfo]) -> Vec<Testigo> {
+    let microfonos: Vec<&SourceInfo> = fuentes
         .iter()
-        .any(|f| f.monitor_of_sink_index.is_none() && f.state == SourceState::Running)
+        .filter(|f| f.monitor_of_sink_index.is_none())
+        .collect();
+    let en_marcha = microfonos.iter().any(|f| f.state == SourceState::Running);
+    let programas = grabaciones
+        .iter()
+        .filter(|g| !g.corked && microfonos.iter().any(|f| f.index == g.source_index))
+        .map(|g| {
+            let nombre = g.props.get(protocol::Prop::ApplicationName).unwrap_or(b"?");
+            String::from_utf8_lossy(nombre)
+                .trim_end_matches('\0')
+                .to_owned()
+        })
+        .collect();
+    vec![
+        Testigo {
+            mecanismo: "fuentes",
+            dispositivo: Dispositivo::Microfono,
+            en_uso: Some(en_marcha),
+            programas: Vec::new(),
+        },
+        Testigo::nuevo("grabaciones", Dispositivo::Microfono, Some(programas)),
+    ]
 }
 
-fn vigilar_microfono(avisar: &mut dyn FnMut(Option<bool>) -> bool) -> io::Result<()> {
+fn vigilar_microfono(avisar: &mut Avisar) -> io::Result<()> {
     // Una conexión para los eventos y otra para las consultas: así un evento nunca se cruza
     // con la respuesta a una consulta.
     let mut eventos = Pulso::conectar()?;
@@ -150,15 +200,40 @@ fn vigilar_microfono(avisar: &mut dyn FnMut(Option<bool>) -> bool) -> io::Result
     let mut consultas = Pulso::conectar()?;
     let mut anterior = None;
     loop {
-        let uso = microfono_en_uso(&consultas.fuentes()?);
-        if anterior != Some(uso) {
-            anterior = Some(uso);
-            if !avisar(Some(uso)) {
+        let testigos = testigos_microfono(&consultas.fuentes()?, &consultas.grabaciones()?);
+        if anterior.as_ref() != Some(&testigos) {
+            anterior = Some(testigos.clone());
+            if !avisar(testigos) {
                 return Ok(());
             }
         }
         protocol::read_command_message(&mut eventos.s, eventos.version).map_err(otro)?;
     }
+}
+
+/// Grabaciones abiertas directamente en ALSA: `card*/pcm*c/sub*/status`.
+fn alsa_en_uso(raiz: &Path) -> Option<Vec<String>> {
+    let entradas = |d: &Path, empieza: &str, termina: &str| -> Option<Vec<PathBuf>> {
+        let nombre_ok = |n: &str| n.starts_with(empieza) && n.ends_with(termina);
+        let e = std::fs::read_dir(d).ok()?.flatten();
+        Some(
+            e.filter(|e| e.file_name().to_str().is_some_and(nombre_ok))
+                .map(|e| e.path())
+                .collect(),
+        )
+    };
+    let mut en_uso = Vec::new();
+    for tarjeta in entradas(raiz, "card", "")? {
+        for pcm in entradas(&tarjeta, "pcm", "c").unwrap_or_default() {
+            for sub in entradas(&pcm, "sub", "").unwrap_or_default() {
+                let estado = std::fs::read_to_string(sub.join("status")).unwrap_or_default();
+                if estado.lines().any(|l| l.trim_end() == "state: RUNNING") {
+                    en_uso.push("ALSA".to_owned());
+                }
+            }
+        }
+    }
+    Some(en_uso)
 }
 
 // ----- Cámara -------------------------------------------------------------------------------
@@ -180,30 +255,30 @@ fn camaras(dev: &Path) -> io::Result<Vec<PathBuf>> {
     Ok(v)
 }
 
-/// ¿Algún proceso visible tiene abierta una de estas rutas?
-fn abierta(rutas: &[PathBuf]) -> io::Result<bool> {
+/// Procesos visibles que tienen abierta alguna de estas rutas.
+fn quien_abre(rutas: &[PathBuf]) -> io::Result<Vec<String>> {
+    let mut v = Vec::new();
     if rutas.is_empty() {
-        return Ok(false);
+        return Ok(v);
     }
     for p in std::fs::read_dir("/proc")?.flatten() {
-        if !p
-            .file_name()
-            .to_str()
-            .is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))
-        {
+        let es_proceso = |n: &str| n.bytes().all(|b| b.is_ascii_digit());
+        if !p.file_name().to_str().is_some_and(es_proceso) {
             continue;
         }
         // Los procesos ajenos o recién terminados no se pueden leer: se omiten.
         let Ok(fds) = std::fs::read_dir(p.path().join("fd")) else {
             continue;
         };
-        for fd in fds.flatten() {
-            if std::fs::read_link(fd.path()).is_ok_and(|destino| rutas.contains(&destino)) {
-                return Ok(true);
-            }
+        let abre = |fd: std::fs::DirEntry| {
+            std::fs::read_link(fd.path()).is_ok_and(|destino| rutas.contains(&destino))
+        };
+        if fds.flatten().any(abre) {
+            let nombre = std::fs::read_to_string(p.path().join("comm")).unwrap_or_default();
+            v.push(nombre.trim_end().to_owned());
         }
     }
-    Ok(false)
+    Ok(v)
 }
 
 /// Aperturas que siguen sin cerrarse desde que se vigila, por cámara.
@@ -227,7 +302,7 @@ impl Aperturas {
     }
 }
 
-fn vigilar_camara(dev: &Path, avisar: &mut dyn FnMut(Option<bool>) -> bool) -> io::Result<()> {
+fn vigilar_camara(dev: &Path, avisar: &mut Avisar) -> io::Result<()> {
     let mut avisos = Inotify::init()?;
     // Vigilar la carpeta informa de aperturas y cierres de sus archivos, y de cámaras que se
     // conectan o desconectan, sin abrir ningún dispositivo.
@@ -237,15 +312,13 @@ fn vigilar_camara(dev: &Path, avisar: &mut dyn FnMut(Option<bool>) -> bool) -> i
     let mut aperturas = Aperturas::default();
     let mut anterior = None;
     loop {
-        let uso = match abierta(&camaras(dev)?)? {
-            true => Some(true),
-            // Alguien la abrió, pero no se ve quién: no se puede afirmar que esté en reposo.
-            false if aperturas.alguna() => None,
-            false => Some(false),
-        };
-        if anterior != Some(uso) {
-            anterior = Some(uso);
-            if !avisar(uso) {
+        let quien = quien_abre(&camaras(dev)?)?;
+        // Alguien la abrió, pero no se ve quién: no se puede afirmar que esté en reposo.
+        let oculto = quien.is_empty() && aperturas.alguna();
+        let uso = Testigo::nuevo("v4l2", Dispositivo::Camara, (!oculto).then_some(quien));
+        if anterior.as_ref() != Some(&uso) {
+            anterior = Some(uso.clone());
+            if !avisar(vec![uso]) {
                 return Ok(());
             }
         }
@@ -290,6 +363,25 @@ mod tests {
     }
 
     #[test]
+    fn grabaciones_directas_en_alsa() {
+        let raiz = std::env::temp_dir().join(format!("luz-asound-{}", std::process::id()));
+        let sub = |pcm: &str| raiz.join("card0").join(pcm).join("sub0");
+        for (pcm, estado) in [("pcm0p", "state: RUNNING\n"), ("pcm0c", "closed\n")] {
+            std::fs::create_dir_all(sub(pcm)).unwrap();
+            std::fs::write(sub(pcm).join("status"), estado).unwrap();
+        }
+        assert_eq!(alsa_en_uso(&raiz), Some(vec![]), "reproducir no cuenta");
+        std::fs::write(
+            sub("pcm0c").join("status"),
+            "state: RUNNING\nowner_pid : 1\n",
+        )
+        .unwrap();
+        assert_eq!(alsa_en_uso(&raiz).map(|v| v.len()), Some(1));
+        std::fs::remove_dir_all(&raiz).unwrap();
+        assert_eq!(alsa_en_uso(&raiz), None);
+    }
+
+    #[test]
     fn nombres_de_camara() {
         assert!(es_camara("video0") && es_camara("video12"));
         assert!(
@@ -306,7 +398,7 @@ mod tests {
         std::fs::write(dev.join("video0"), "").unwrap();
         let (tx, rx) = mpsc::channel();
         let d = dev.clone();
-        std::thread::spawn(move || vigilar_camara(&d, &mut |v| tx.send(v).is_ok()));
+        std::thread::spawn(move || vigilar_camara(&d, &mut |v| tx.send(v[0].en_uso).is_ok()));
         let leer = || rx.recv_timeout(Duration::from_secs(5)).unwrap();
         assert_eq!(leer(), Some(false));
         let f = std::fs::File::open(dev.join("video0")).unwrap();
@@ -347,19 +439,28 @@ mod tests {
         ]);
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || vigilar_microfono(&mut |v| tx.send(v).is_ok()));
-        let leer = || rx.recv_timeout(Duration::from_secs(15)).ok();
-        assert_eq!(leer(), Some(Some(false)));
+        // Espera a que cada mecanismo, por separado, diga lo esperado.
+        let hasta = |esperado: bool| {
+            let fin = Instant::now() + Duration::from_secs(15);
+            while let Ok(v) = rx.recv_timeout(fin.saturating_duration_since(Instant::now())) {
+                if v.len() == 2 && v.iter().all(|t| t.en_uso == Some(esperado)) {
+                    return v;
+                }
+            }
+            panic!("los dos mecanismos debían decir {esperado}");
+        };
+        hasta(false);
         let mut monitor = grabar("luz_salida.monitor");
-        assert_eq!(
-            rx.recv_timeout(Duration::from_secs(3)).ok(),
-            None,
+        std::thread::sleep(Duration::from_secs(2));
+        assert!(
+            rx.try_iter().flatten().all(|t| t.en_uso == Some(false)),
             "grabar la salida no es usar el micrófono"
         );
         let mut mic = grabar("luz_mic");
-        assert_eq!(leer(), Some(Some(true)));
+        assert!(!hasta(true)[1].programas.is_empty(), "se sabe quién graba");
         mic.kill().unwrap();
         mic.wait().unwrap();
-        assert_eq!(leer(), Some(Some(false)));
+        hasta(false);
         monitor.kill().unwrap();
         monitor.wait().unwrap();
     }

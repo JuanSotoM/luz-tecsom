@@ -1,14 +1,10 @@
-//! Windows 10 (1903) o posterior: el propio sistema anota en el registro qué aplicación usa la
-//! cámara y el micrófono (es lo que muestra Configuración → Privacidad). Mientras dura el uso,
-//! `LastUsedTimeStop` vale 0. Se lee sin permisos especiales y se vigila por eventos.
+//! Marcas de uso que Windows anota en el registro (es lo que muestra Configuración →
+//! Privacidad). Mientras dura el uso, `LastUsedTimeStop` vale 0.
 use std::io;
 use std::ptr::{null, null_mut};
-use std::sync::mpsc::Sender;
-use std::time::Duration;
 
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_ITEMS, ERROR_SUCCESS, FILETIME, HANDLE,
-    WAIT_OBJECT_0,
+    ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_ITEMS, ERROR_SUCCESS, FILETIME,
 };
 use windows_sys::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, KEY_NOTIFY, KEY_READ, REG_NOTIFY_CHANGE_LAST_SET,
@@ -16,10 +12,9 @@ use windows_sys::Win32::System::Registry::{
     RegNotifyChangeKeyValue, RegOpenKeyExW,
 };
 use windows_sys::Win32::System::SystemInformation::{GetSystemTimeAsFileTime, GetTickCount64};
-use windows_sys::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 
-use super::RELECTURA;
-use crate::deteccion::Lectura;
+use super::Evento;
+use crate::deteccion::{Dispositivo, Testigo};
 
 const CONSENTIMIENTOS: &str =
     r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore";
@@ -115,34 +110,6 @@ impl Clave {
     }
 }
 
-/// Evento de Windows de rearme automático.
-struct Evento(HANDLE);
-
-impl Evento {
-    fn nuevo() -> io::Result<Self> {
-        // SAFETY: todos los parámetros son opcionales o valores simples.
-        let h = unsafe { CreateEventW(null(), 0, 0, null()) };
-        if h.is_null() {
-            Err(io::Error::last_os_error())
-        } else {
-            Ok(Self(h))
-        }
-    }
-
-    /// `true` si ocurrió el evento; `false` si se agotó el tiempo.
-    fn esperar(&self, limite: Duration) -> bool {
-        // SAFETY: el identificador es válido mientras exista `self`.
-        unsafe { WaitForSingleObject(self.0, limite.as_millis() as u32) == WAIT_OBJECT_0 }
-    }
-}
-
-impl Drop for Evento {
-    fn drop(&mut self) {
-        // SAFETY: el identificador es nuestro y se cierra una sola vez.
-        unsafe { CloseHandle(self.0) };
-    }
-}
-
 /// ¿El uso sigue en curso? Las marcas anteriores al arranque de Windows son restos de un
 /// apagado brusco: nadie llegó a escribir la hora de fin.
 fn en_uso(inicio: Option<u64>, fin: Option<u64>, arranque: u64) -> bool {
@@ -164,78 +131,76 @@ fn arranque() -> u64 {
     ahora.saturating_sub(encendido_ms * 10_000)
 }
 
-/// `capacidad` es `webcam` o `microphone`. Las aplicaciones de la tienda cuelgan directamente
-/// de ella; las clásicas, de `NonPackaged`.
-fn capacidad_en_uso(raiz: &Clave, capacidad: &str) -> io::Result<bool> {
+/// Programas que están usando `capacidad` (`webcam` o `microphone`). Las aplicaciones de la
+/// tienda cuelgan directamente de ella; las clásicas, de `NonPackaged`.
+fn en_curso(raiz: &Clave, capacidad: &str) -> io::Result<Vec<String>> {
     let base = Clave::abrir(raiz.0, capacidad)?;
+    let mut padres = vec![base];
+    match Clave::abrir(padres[0].0, "NonPackaged") {
+        Ok(clasicas) => padres.push(clasicas),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
     let arranque = arranque();
-    let revisar = |padre: &Clave| -> io::Result<bool> {
+    let mut programas = Vec::new();
+    for padre in &padres {
         for nombre in padre.subclaves()? {
-            let app = match Clave::abrir(padre.0, &nombre) {
-                Ok(a) => a,
-                Err(e) if e.kind() == io::ErrorKind::NotFound => continue, // se desinstaló
-                Err(e) => return Err(e),
-            };
-            if en_uso(
-                app.qword("LastUsedTimeStart")?,
-                app.qword("LastUsedTimeStop")?,
-                arranque,
-            ) {
-                return Ok(true);
+            let marcas = Clave::abrir(padre.0, &nombre)
+                .and_then(|a| Ok((a.qword("LastUsedTimeStart")?, a.qword("LastUsedTimeStop")?)));
+            match marcas {
+                Ok((inicio, fin)) if en_uso(inicio, fin, arranque) => {
+                    programas.push(nombre.rsplit('#').next().unwrap_or_default().to_owned());
+                }
+                Ok(_) => {}
+                // Una entrada ilegible no puede tapar a las demás.
+                Err(e) => tracing::debug!(%nombre, error = %e, "marca de uso ilegible"),
             }
         }
-        Ok(false)
-    };
-    if revisar(&base)? {
-        return Ok(true);
     }
-    match Clave::abrir(base.0, "NonPackaged") {
-        Ok(clasicas) => revisar(&clasicas),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(e) => Err(e),
-    }
+    Ok(programas)
 }
 
-fn leer(raiz: &Clave) -> Lectura {
-    let una = |capacidad| {
-        capacidad_en_uso(raiz, capacidad)
-            .inspect_err(|e| tracing::warn!(capacidad, error = %e, "no se pudo consultar el uso"))
-            .ok()
-    };
-    Lectura {
-        camara: una("webcam"),
-        microfono: una("microphone"),
-    }
+pub struct Registro {
+    raiz: Option<Clave>,
 }
 
-pub fn vigilar(tx: Sender<Lectura>) {
-    loop {
-        let r = Clave::abrir(HKEY_CURRENT_USER, CONSENTIMIENTOS).and_then(|raiz| {
-            let evento = Evento::nuevo()?;
-            let mut armado = false; // hay un aviso pendiente: no acumular otro
-            loop {
-                // Primero el aviso y después la lectura: así no se escapa ningún cambio.
-                if !armado {
-                    raiz.avisar_cambio(&evento)?;
-                }
-                if tx.send(leer(&raiz)).is_err() {
-                    return Ok(());
-                }
-                armado = !evento.esperar(RELECTURA);
-            }
-        });
-        let Err(e) = r else { return };
-        tracing::warn!(error = %e, "el registro de privacidad no está disponible");
-        if tx
-            .send(Lectura {
-                camara: None,
-                microfono: None,
-            })
-            .is_err()
+impl Registro {
+    pub fn new() -> Self {
+        Self { raiz: None }
+    }
+
+    /// Vuelve a abrir la clave en la próxima lectura. Cerrarla descarta los avisos pendientes,
+    /// que de otro modo se acumularían con cada relectura.
+    pub fn renovar(&mut self) {
+        self.raiz = None;
+    }
+
+    /// Lee las marcas y pide que `evento` se active con el próximo cambio.
+    pub fn leer(&mut self, evento: &Evento) -> Vec<Testigo> {
+        if self.raiz.is_none() {
+            self.raiz = Clave::abrir(HKEY_CURRENT_USER, CONSENTIMIENTOS)
+                .inspect_err(|e| tracing::warn!(error = %e, "sin registro de privacidad"))
+                .ok();
+        }
+        let una = |raiz: Option<&Clave>, capacidad: &str, d| {
+            let p = raiz.and_then(|r| {
+                en_curso(r, capacidad)
+                    .inspect_err(|e| tracing::warn!(capacidad, error = %e, "sin marcas de uso"))
+                    .ok()
+            });
+            Testigo::nuevo("registro", d, p)
+        };
+        // Primero el aviso y después la lectura: así no se escapa ningún cambio.
+        if let Some(raiz) = &self.raiz
+            && let Err(e) = raiz.avisar_cambio(evento)
         {
-            return;
+            tracing::warn!(error = %e, "sin avisos del registro; lo cubre la relectura");
         }
-        std::thread::sleep(RELECTURA);
+        let raiz = self.raiz.as_ref();
+        vec![
+            una(raiz, "webcam", Dispositivo::Camara),
+            una(raiz, "microphone", Dispositivo::Microfono),
+        ]
     }
 }
 
